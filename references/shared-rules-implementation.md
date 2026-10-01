@@ -61,14 +61,14 @@
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm 2（A2-L1–L5）；保证问题C1（简单路径，方案引理 1）。
+    方案锚点: Algorithm 2（A2-L1–L5）；保证问题C1（简单路径，方案 5.111）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
     输出:
         路径序列 P = [s, ..., t]
     主要逻辑:
-        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案引理 1 保证。
+        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 5.111 保证。
     """
 ```
 
@@ -134,7 +134,7 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 ## 2. 自底向上实现顺序
 
 1. **L3**：`euclid_heuristic`、`f_estimate`——两个纯函数，手算例单测（三点坐标算 h，对答案）。
-2. **L2**：`reconstruct_path`——对照 A2-L1–L5 逐行；引理 1（parent 链无环）写成 docstring 前置条件 + 断言。
+2. **L2**：`reconstruct_path`——对照 A2-L1–L5 逐行；5.111（parent 链无环）写成 docstring 前置条件 + 断言。
 3. **L1**：`astar` 主循环——对照 A1-L1–L12；L8–L11 松弛分支逐行对齐；不可达分支（A1-L12）有测试。
 4. **验收**：T1（三角捷径返回直达边）、T2（s=t 单点）、T3（不连通报"不可达"）三项测试；复杂度抽查 O((V+E)·logV)。
 
@@ -172,7 +172,7 @@ def f_estimate(g: float, h: float) -> float:
     方案锚点: 式(1)（f(n) = g(n) + h(n)），对应 A1-L2 与 A1-L11 的节点键。
     输入: g——当前已知起点代价；h——启发估计
     输出: f 值，用作优先队列键
-    主要逻辑: 二者直接相加，无截断（截断会破坏方案定理 1 的最优性前提）。
+    主要逻辑: 二者直接相加，无截断（截断会破坏方案 5.14 的最优性前提）。
     """
     return g + h
 ```
@@ -182,7 +182,7 @@ def f_estimate(g: float, h: float) -> float:
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm 2（A2-L1–L5）；保证问题C1（简单路径，方案引理 1）。
+    方案锚点: Algorithm 2（A2-L1–L5）；保证问题C1（简单路径，方案 5.111）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
@@ -210,4 +210,4 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 | docstring 四要素 | 每个函数 |
 | 方案行号锚点注释 | `reconstruct_path` 内 `# A2-L1` 等 |
 | 无魔法数字 | 全部语义来自式(1)(2)，无数值常量需要命名（问题文档若给出参数则入 config） |
-| 偏差即停 | `f_estimate` docstring 明确"无截断"的理由来自方案定理 1 |
+| 偏差即停 | `f_estimate` docstring 明确"无截断"的理由来自方案 5.14 |
