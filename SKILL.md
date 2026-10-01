@@ -112,10 +112,10 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 - **锚点体系**：问题契约项以 `问题式(n)`/`问题Ck` 引用（不重定义、不新增语义）；算法内部跨层引用 `A?-L??`（主流程 = A0）；公式与伪代码行双向锚定。
 - **编号活序**：公式/约束/用例/伪代码行编号与当前内容一一对应、永远连续——每次增删行都**当场重编编号**，所有引用（本文档、跨文档、实现注释、TRACEABILITY）随同一次修改全量联动更新；禁止留空洞、禁止只加尾部不重排。**伪代码行号必须是正整数且连续**（从 1 起逐行递增，禁撇号/字母后缀如 4′、8″，禁跳号）。
 - **行宽上限 80**：一行不超过 80 字符，**一个中文计 1 字符**——**一切文本全局生效**（文档正文、伪代码、代码、注释、docstring、表格、配置、任务书、评审意见、提交信息……只要是文本都算）；超长拆行，不塞行尾长注释。
-- **技能全文必读**：本技能被调用时必须读取技能目录下的**全部文件**
-  （本文件 + references/ 与 assets/ 的每一份）——阅读路由只决定工位
-  与先读顺序，**不豁免任何文件**；只读调度器主文件就作断言 = 违规
-  （2026-10-01 用户裁决）。
+- **附件分阶段累计必读**：进入某阶段开工前，必须读完「阅读路由」
+  该阶段必读清单列出的**每一份**文件——清单 = 当前 stage 附件 +
+  全部更早 stage 附件 + 横切件，逐份列明、不豁免任何一份；只读当前
+  stage 附件就开工 = 违规（2026-10-01 用户裁决）。
 - **偏差即停**：任何阶段发现上游文档 bug/缺口/漂移，停下修上游、级联重核，再继续——禁止默默偏离、禁止将错就错、禁止边补上游边做本阶段。
 - **墓碑禁令**：不设"裁决记录""修订记录"类章节；正文不写"原 XX 已废除/取代/退役"的对照表述——变更史实由 git 历史承载。
 - **落地格式一律 Markdown**，不产出 Word/PDF/飞书文档；文档修改一律 Edit/Write 工具，禁 bash/python 内联改文档。
@@ -133,22 +133,90 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 细化规则（含轮次命名、用户自改方案接手、文档定位）→ 读 `references/shared-g-ops.md`。
 
-## 阅读路由（工位对应）
+## 阅读路由（分阶段必读清单）
 
-本技能被调用时全部文件必读（公共纪律「技能全文必读」）；本表只决定
-当前工位先读哪份、模板与深入件如何配对。
+附件读取模式 = **分阶段累计必读**（公共纪律「附件分阶段累计必读」）：
+SKILL.md（本文件）被调用即读；进入某阶段开工前，该阶段清单列出的每
+一份文件都必须已读——清单 = 当前 stage 附件 + 全部更早 stage 附件 +
+横切件，逐份列明如下，不豁免。
 
-references 分两族：`stage*` 与五阶段一一对应（进哪个阶段读哪份）；`shared-*` 为横切共用件。每阶段 = 1 份 stage 文件（规则+checklist）+ 1–2 份模板（assets，S3/S5 另含映射表模板）+ 至多 1 份 shared 深入件。
+references 分两族：`stage*` 与五阶段一一对应（进哪个阶段读哪份）；
+`shared-*` 为横切共用件。每阶段 = 1 份 stage 文件（规则+checklist）+
+1–2 份模板（assets，S3/S5 另含映射表模板）+ 至多 1 份 shared 深入件。
 
-| 阶段 | 工位文件（规则+checklist） | 模板骨架（assets/） | 深入细则与完整范例（references/） |
-|---|---|---|---|
-| S1 问题形式化 | `stage1-formalization.md` | `template-stage1-formalization.md` | `shared-rules-formalization.md` |
-| S2 验证器方案 | `stage2-verifier-proposal.md` | `template-stage2-verifier-proposal.md`（§9 试金石必备） | `shared-rules-proposal.md` |
-| S3 验证器实现 | `stage3-verifier-impl.md` | `template-stage3-verifier-impl.md` + `traceability-template.md` | `shared-rules-implementation.md` |
-| S4 求解器方案 | `stage4-solver-proposal.md` | `template-stage4-solver-proposal.md`（§1 验证器引用必备） | `shared-rules-proposal.md` + **`proof-forms.md`（证明义务一对五，硬门）** |
-| S5 求解器实现 | `stage5-solver-impl.md` | `template-stage5-solver-impl.md` + `traceability-template.md` | `shared-rules-implementation.md` |
-| 横切：冷读评审 + 盲探 + loop 执行/并行配方（两族共用） | — | — | `shared-g-ops.md` |
-| 横切：Markdown 排版细则 | — | — | `shared-markdown-format.md` |
+**S1 问题形式化——必读清单**：
+
+- `references/stage1-formalization.md`
+- `assets/template-stage1-formalization.md`
+- `references/shared-rules-formalization.md`
+- `references/shared-g-ops.md`（横切）
+- `references/shared-markdown-format.md`（横切）
+
+**S2 验证器方案——必读清单**（S1 清单全量 + 以下）：
+
+- `references/stage1-formalization.md`
+- `assets/template-stage1-formalization.md`
+- `references/shared-rules-formalization.md`
+- `references/shared-g-ops.md`（横切）
+- `references/shared-markdown-format.md`（横切）
+- `references/stage2-verifier-proposal.md`
+- `assets/template-stage2-verifier-proposal.md`（§9 试金石必备）
+- `references/shared-rules-proposal.md`
+
+**S3 验证器实现——必读清单**（S2 清单全量 + 以下）：
+
+- `references/stage1-formalization.md`
+- `assets/template-stage1-formalization.md`
+- `references/shared-rules-formalization.md`
+- `references/stage2-verifier-proposal.md`
+- `assets/template-stage2-verifier-proposal.md`
+- `references/shared-rules-proposal.md`
+- `references/shared-g-ops.md`（横切）
+- `references/shared-markdown-format.md`（横切）
+- `references/stage3-verifier-impl.md`
+- `assets/template-stage3-verifier-impl.md`
+- `assets/traceability-template.md`
+- `references/shared-rules-implementation.md`
+
+**S4 求解器方案——必读清单**（S3 清单全量 + 以下）：
+
+- `references/stage1-formalization.md`
+- `assets/template-stage1-formalization.md`
+- `references/shared-rules-formalization.md`
+- `references/stage2-verifier-proposal.md`
+- `assets/template-stage2-verifier-proposal.md`
+- `references/shared-rules-proposal.md`
+- `references/stage3-verifier-impl.md`
+- `assets/template-stage3-verifier-impl.md`
+- `assets/traceability-template.md`
+- `references/shared-rules-implementation.md`
+- `references/shared-g-ops.md`（横切）
+- `references/shared-markdown-format.md`（横切）
+- `references/stage4-solver-proposal.md`
+- `assets/template-stage4-solver-proposal.md`（§1 验证器引用必备）
+- **`references/proof-forms.md`（证明义务一对五，硬门）**
+
+**S5 求解器实现——必读清单**（S4 清单全量 + 以下）：
+
+- `references/stage1-formalization.md`
+- `assets/template-stage1-formalization.md`
+- `references/shared-rules-formalization.md`
+- `references/stage2-verifier-proposal.md`
+- `assets/template-stage2-verifier-proposal.md`
+- `references/shared-rules-proposal.md`
+- `references/stage3-verifier-impl.md`
+- `assets/template-stage3-verifier-impl.md`
+- `assets/traceability-template.md`
+- `references/shared-rules-implementation.md`
+- `references/stage4-solver-proposal.md`
+- `assets/template-stage4-solver-proposal.md`
+- `references/proof-forms.md`
+- `references/shared-g-ops.md`（横切）
+- `references/shared-markdown-format.md`（横切）
+- `references/stage5-solver-impl.md`
+- `assets/template-stage5-solver-impl.md`
+- `assets/traceability-template.md`
+- `references/shared-rules-implementation.md`
 
 ## 交付前总门（全流程收口）
 
