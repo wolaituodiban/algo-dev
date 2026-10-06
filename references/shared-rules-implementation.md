@@ -1,7 +1,7 @@
 # S3/S5 算法实现——详细规范与完整范例
 
 > 从属声明：本文件是 `stage3-verifier-impl.md` 与 `stage5-solver-impl.md` 的展开规范，冲突时以阶段文件为准；实现阶段的`三必读`以阶段文件清单为准（含写作契约两文件）。
-> 结构：§1–§7 详细规范；文末附录为完整范例（A* 方案的实现侧：映射表 + 代码骨架）。
+> 结构：§1–§7 详细规范；文末附录为完整范例（《SSSP 前沿松弛》方案的实现侧：映射表 + 内核骨架）。
 
 # 算法实现详细规范
 
@@ -142,92 +142,48 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 
 ---
 
-# 附：完整范例——A* 方案的实现侧
+# 附：完整范例——《SSSP 前沿松弛》方案的实现侧
 
-## 完整范例（原文照录）：《A* 求解最短路径》的实现侧
-
-上游：阶段 S1 的《最短路径·问题形式化》（问题式(1)、问题C1、T1–T3）+ 阶段 S2/S4 的《A* 算法方案》（工程化逻辑章 A0/A1/A2、式(1)(2)、算法内记号；朴素章 P0/P1 是参考层，不进映射表）。本范例示范映射表、自底向上顺序与 docstring 写法，不重复方案本身。
+上游：阶段 S1 的《最短路径·问题形式化》（问题式(1)、问题C1、T1–T3）+ 阶段 S2/S4 的《SSSP 前沿松弛算法方案》（工程化逻辑章 A0/A1/A2、式(1)；朴素章 P0/P1 是参考层，不进映射表——P0 直译为测试侧件供差分对拍）。本范例示范映射表、自底向上顺序、内核文件纯度与 docstring 写法，不重复方案本身。
 
 ## 1. 映射表（抄自 ../assets/traceability-template.md）
 
 | 方案元素 | 方案锚点 | 种类 | 代码元素 | 代码位置 | 状态 |
 |---|---|---|---|---|---|
-| f(n) = g(n) + h(n) | A0-L3/L12 ▷ 式(1) | L3 公式 | `f_estimate(g, h)` | astar/heuristics.py | ✅ |
-| h(n) = ‖pos(n)−pos(t)‖₂ | 式(2) | L3 公式 | `euclid_heuristic(n, t)` | astar/heuristics.py | ✅ |
-| Node（g/parent/Q 的作用对象） | A0 记号 | 共享对象 | `Node` frozen dataclass | astar/types.py | ✅ |
-| Algorithm A2: ReconstructPathImpl | A2-L1–L5 | L2 子过程 | `reconstruct_path(parent, t)` | astar/paths.py | ✅ |
-| Algorithm A1: CheckPremises | A1-L1–L5 | L2 子过程 | `check_premises(g, w, h)` | astar/premises.py | ✅ |
-| Algorithm A0: AStarImpl 主循环 | A0-L1–L13 | L1 主流程 | `astar(g, s, t)` | astar/core.py | ✅ |
-| 问题文档参数（—） | 问题文档 §3 | 参数 | `GraphWeights` 配置对象 | astar/config.py | ✅ |
+| 松弛式 d[v] ← min(d[v], d[u]+w) | A1-L4–5 ▷ 式(1) | L3 公式 | `relax_edges` 内核内联 | sssp/relax_edges_triton.py | ✅ |
+| CSR 图（行偏移/列/权重，2\|E\|+\|V\| 项） | A1 记号 | 共享对象 | `CsrGraph` frozen dataclass | sssp/graph.py | ✅ |
+| Algorithm A1: RelaxFrontier | A1-L1–8 | L2 子过程·设备端内核 | `relax_edges[grid]`（Triton） | sssp/relax_edges_triton.py | ✅ |
+| Algorithm A2: ReconstructPathImpl | A2-L1–5 | L2 子过程 | `reconstruct_path(parent, t)` | sssp/paths.py | ✅ |
+| Algorithm A0: WorkfrontSweep | A0-L1–8 | L1 主流程 | `sssp(g, s, t)` | sssp/core.py | ✅ |
+| 问题文档参数（—） | 问题文档 §3 | 参数 | `GraphWeights` 配置对象 | sssp/config.py | ✅ |
 
 ## 2. 自底向上实现顺序
 
-1. **L3**：`euclid_heuristic`、`f_estimate`——两个纯函数，手算例单测（三点坐标算 h，对答案）。
-2. **L2**：`reconstruct_path`——对照 A2-L1–L5 逐行；`check_premises`——对照 A1-L1–L5 逐行；7.113（parent 链无环）写成 docstring 前置条件 + 断言。
-3. **L1**：`astar` 主循环——对照 A0-L1–L13；L9–L12 松弛分支逐行对齐；不可达分支（A0-L13）有测试。
-4. **验收**：T1（三角捷径返回直达边）、T2（s=t 单点）、T3（不连通报"不可达"）三项测试；复杂度抽查 O((V+E)·logV)。
+1. **L3**：式(1) 松弛式——手算例单测（金1：F={s} 三边，d[m]=1、d[t]=3）。
+2. **L2**：`reconstruct_path`——对照 A2-L1–5 逐行；`relax_edges` 内核——对照 A1-L1–8，与宿主参考路径对拍（浮点列容差、非浮点列逐位）；7.21（上界不变量 d ≥ δ）写成内核内断言。
+3. **L1**：`sssp` 主循环——对照 A0-L1–8；每轮调内核并去重（A1-L8）；不可达分支（A0-L7）有测试。
+4. **验收**：T1（三角捷径返回直达边）、T2（s=t 单点）、T3（不连通报"不可达"）；试金石金1–金4；朴素层差分对拍（P0 直译为测试侧件，有界输入上与 `sssp` 输出逐位一致）；复杂度抽查 $T_1 = O(\|V\|\cdot\|E\|)$ 界（实测应远低——方案 §6 对账口径）。
 
-## 3. 代码骨架（Python；共享对象 + docstring 示范）
-
-```python
-# astar/types.py —— 共享对象：被 A0（主循环）与 A2（回溯）读写，故结构体化
-from dataclasses import dataclass
-
-@dataclass(frozen=True)
-class Node:
-    """图节点。方案《A* 算法方案》§3"算法内记号"的对象化。"""
-    pos: tuple[float, float]   # 节点位置；式(2) 中 pos(n)
-    index: int                 # 在图 G 中的编号，方案 G=(V,E) 的 v
-```
+## 3. 代码骨架（Python + Triton；内核纯度与 docstring 示范）
 
 ```python
-# astar/heuristics.py —— L3 公式层：一个式子一个纯函数
-import math
+# sssp/relax_edges_triton.py —— L2 设备端内核：本文件只写 Triton 内核，
+# 宿主接线（设备分派、前沿去重、轮循环）一律归 sssp/core.py
+@triton.jit
+def relax_edges(row_off_ptr, col_ptr, w_ptr, f_ptr, d_ptr,
+                parent_ptr, nextf_ptr):
+    """前沿顶点的邻接边并行松弛（单趟）。
 
-def euclid_heuristic(n: Node, t: Node) -> float:
-    """欧几里得启发估计。
-
-    方案锚点: 式(2)（h(n) = ‖pos(n) − pos(t)‖₂）。
-    输入: n、t——含 pos 字段的节点
-    输出: 非负浮点，估计代价（单位与边权一致）
-    主要逻辑: 两点欧氏距离；天然满足一致性 h(n) ≤ w(n,m) + h(m)（方案式 2 注）。
+    方案锚点: Algorithm A1（A1-L1–8）；式(1) 松弛式；上界不变量
+    d ≥ δ（方案 7.21——原子最小值只降不漏）。
+    输入: CSR 行偏移/列/权重；前沿顶点表；当前 d、parent
+    输出: 原地更新的 d、parent；下轮前沿标记位图 nextf
+    主要逻辑: 一线程一前沿顶点，展开 CSR 邻接段逐边比较，
+    原子最小值胜出者写 parent 并标记 nextf（A1-L5–7）。
     """
-    return math.dist(n.pos, t.pos)
-
-
-def f_estimate(g: float, h: float) -> float:
-    """估计全程代价。
-
-    方案锚点: 式(1)（f(n) = g(n) + h(n)），对应 A0-L3 与 A0-L12 的节点键。
-    输入: g——当前已知起点代价；h——启发估计
-    输出: f 值，用作优先队列键
-    主要逻辑: 二者直接相加，无截断（截断会破坏方案 7.14 的最优性前提）。
-    """
-    return g + h
 ```
 
-```python
-# astar/paths.py —— L2 子过程：函数名对应方案方法名 ReconstructPathImpl
-def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
-    """沿父指针从终点回溯到起点。
-
-    方案锚点: Algorithm A2（A2-L1–L5）；保证问题C1（简单路径，方案 7.113）。
-    输入:
-        parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
-        t: 终点节点
-    输出: 路径序列 P = [s, ..., t]
-    主要逻辑: 从 t 沿 parent 链逐点前插，直到父指针为 None。
-    """
-    assert t in parent, "A2 前置: 终点必须已被赋过 parent（A0-L11）"
-    path = [t]                       # A2-L1: P ← [t]
-    u = t
-    while parent[u] is not None:     # A2-L2
-        u = parent[u]                # A2-L3
-        path.insert(0, u)            # A2-L4: P.prepend(u)
-    return path                      # A2-L5
-```
-
-主流程 `astar(g, s, t)` 最后写：入口先调 `check_premises`（A0-L1），优先队列键用 `f_estimate`，松弛分支逐行对齐 A0-L9–L12，不可达返回语义对齐 A0-L13（"不可达"字符串/异常——与问题文档 §3 输出语义一致）。
+主流程 `sssp(g, s, t)` 最后写：装配 A0-L1–8——初始化 d/parent、前沿循环逐轮调 `relax_edges` 并去重（A1-L8）、d[t] = ∞ 报"不可达"（A0-L7，输出语义来自问题文档 §3）。
 
 ## 4. 范例对照表
 
@@ -235,8 +191,9 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 |---|---|
 | 映射表封闭（无表外元素） | §1 表格 |
 | 自底向上 + 逐层销号 | §2 顺序 |
-| 共享对象结构体化 | `Node`（A0/A2 共用） |
-| docstring 四要素 | 每个函数 |
-| 方案行号锚点注释 | `reconstruct_path` 内 `# A2-L1` 等 |
-| 无魔法数字 | 全部语义来自式(1)(2)，无数值常量需要命名（问题文档若给出参数则入 config） |
-| 偏差即停 | `f_estimate` docstring 明确"无截断"的理由来自方案 7.14 |
+| 共享对象结构体化 | `CsrGraph`（A0/A1 共用） |
+| docstring 四要素 | `relax_edges` 内核 |
+| 方案行号锚点注释 | 内核体内 `# A1-L4` 等 |
+| 内核文件纯度 | `relax_edges_triton.py` 只写内核，接线归 core |
+| 朴素层差分对拍 | §2 第 4 步（P0 直译测试侧件） |
+| 偏差即停 | `relax_edges` docstring"只降不漏"来自方案 7.21 |

@@ -18,7 +18,7 @@
 
 ````
 ```text
-Algorithm P0: AStar(G, s, t)
+Algorithm P0: Dijkstra(G, s, t)
 输入: 图 G=(V,E), 权重 w(u,v)≥0; 起点 s, 终点 t
 输出: 最短路径 P
 
