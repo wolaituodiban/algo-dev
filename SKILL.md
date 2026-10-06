@@ -18,19 +18,19 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 1. **判断先于求解**："什么是好解"（S1）必须先于"怎么求"（S4/S5）钉死——绝不边定义问题边设计算法。
 2. **判官先于被告**：验证器链（S2/S3）必须先于求解器链（S4/S5）就位——求解器的"解可被判"由判官机械判定，判官缺失或与契约漂移，求解器的交付无从谈起。
-3. **证明先于实现**：S4 的每个算法对五项证明义务（健全性/完备性/终止性/最优性/资源上界）一对五落格，宁写"显然"不留空格；离散化算法必须带连续侧引理（ε–δ 定量关系）；资源声明必须是参数化上界，其中**内存/显存必须是精确到字节且可对拍验证的公式**（"实测监控"与量级估计不算证明；OOM 归因只许建立在公式对拍之上——细则 → `references/proof-forms.md` §四）；每条引理失效模式 = 硬报错（不能兜底）。形式分类、写作模板与 17 条文献 → `references/proof-forms.md`（全文不剪枝——技能上下文的成本远低于代理凭错误世界知识即兴发挥的成本）。
+3. **证明先于实现**：S2/S4 的每个工程章算法（朴素章为参考层）对五项证明义务（健全性/完备性/终止性/最优性/资源上界）一对五落格，宁写"显然"不留空格；离散化算法带连续侧引理（ε–δ 定量关系）；资源声明 = 参数化上界，内存/显存 = 精确到字节且可对拍验证的公式（"实测监控"与量级估计不算证明；OOM 归因只许建立在公式对拍之上——细则 → `references/proof-forms.md` §四）；每条命题失效模式 = 硬报错（不能兜底）。形式分类、写作模板与 19 条文献 → `references/proof-forms.md`（不剪枝——技能上下文的成本远低于代理凭错误世界知识即兴发挥的成本）。
 
 ## 阶段门矩阵
 
 | 阶段 | 产出物 | 准入门槛（缺即停，不边补边做） | 阶段内 loop 的验收硬门 |
 |---|---|---|---|
 | S1 问题形式化 | 《问题形式化》+ 接口摘要 | 散文需求在案 | 判定影响级歧义已呈报待用户确认；给定候选解可机械算目标值+判每条约束；验证器入口已声明 |
-| S2 验证器方案 | 《验证器方案》（含试金石节） | 《形式化》现行版在案 | 式(n)↔检查项一一对应；试金石（逐约束反例+变异杀伤）落在方案文档且**数值锚定——输入与期望为具体数值或闭式表达式，不写代码可手推**；复杂度章体例同 S4（拓扑 + 归纳表两件、公式列只复用已定义符号） |
+| S2 验证器方案 | 《验证器方案》（含试金石节） | 《形式化》现行版在案 | 式(n)↔检查项一一对应；试金石（逐约束反例+变异杀伤）数值锚定——不写代码可手推；与 S4 同构的双层结构在案（朴素章 = 参照判官、工程章 = 被实现的高性能判官、等价命题落健全性块）；复杂度章体例同 S4 |
 | S3 验证器实现 | 验证器代码 | 《验证器方案》在案且与《形式化》一致（逐条核） | 试金石逐条落进单元测试并登记测试名；全套测试绿 |
-| S4 求解器方案 | 《求解器方案》 | 《验证器方案》+《验证器实现》在案且均与《形式化》一致 | 复杂度拓扑闭合，且复杂度章有且只有调用拓扑 + 归纳表两件——操作列只指已落档算法、单次/work/span 三列公式只复用算法已定义符号）；契约节逐条引用无重定义；**证明义务矩阵一对五无空格**（每算法 × 健全/完备/终止/最优/资源五义务，引理或"显然"或 N/A+理由，双向无孤儿——全文见 `references/proof-forms.md`，起草与评审前必读；正确性章 = 每算法一节五义务命题块，循环终止带输入可算的轮数上限公式）；试金石 §9 数值锚定同 S2（手推断言固定在方案文档，细则 → `shared-rules-proposal.md` §6） |
+| S4 求解器方案 | 《求解器方案》 | 《验证器方案》+《验证器实现》在案且均与《形式化》一致 | 双层结构在案（P 框 = 参考层、A 框含内核节 = 被实现层、行级对应齐备）；复杂度章只有拓扑 + 归纳表两件（只锚工程章、只复用工程章符号）；契约节逐条引用无重定义；**证明义务一对五无空格、双向无孤儿（含无 P 框孤儿）**（细则 → `references/proof-forms.md`）；等价命题落健全性块、终止块引用工程章定义的轮数上限并证明；试金石 §9 数值锚定同 S2 |
 | S5 求解器实现 | 求解器代码 | 同 S4 前置链；方案常量均有值或定式（建映射表时钉死，无定式即偏差即停回 S4） | T1–T3 测试绿 + **解工件过验证器 PASS**（外部判定，不是自测） |
 
-两个非对称（"判官先行"的意义所在）：S3 的验收来源是**试金石**——验证器自身正确性没有外部 oracle，靠变异测试兜底；S5 的验收判官是 **S3 的产物**——求解器的解以过验证器为交付标准。任一阶段门槛不过 → 停，按回退矩阵处理，不边补上游边做本阶段。
+两个非对称（"判官先行"的意义所在）：S3 的验收来源是**试金石与朴素框差分对拍**——验证器自身正确性没有用户之外的 oracle，靠等价命题 + 变异测试兜底；S5 的验收判官是 **S3 的产物**——求解器的解以过验证器为交付标准。任一阶段门槛不过 → 停，按回退矩阵处理，不边补上游边做本阶段。
 
 ## 两类 loop（每阶段的内部循环）
 
@@ -109,7 +109,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 ## 公共纪律（全阶段适用）
 
-- **锚点体系**：问题契约项以 `问题式(n)`/`问题Ck` 引用（不重定义、不新增语义）；算法内部跨层引用 `A?-L??`（主流程 = A0）；公式与伪代码行双向锚定。
+- **锚点体系**：问题契约项以 `问题式(n)`/`问题Ck` 引用（不重定义、不新增语义）；方案文档（S2/S4）双层锚点——朴素框 `P?-L??`（主流程 = P0，参考层）与工程框 `A?-L??`（主流程 = A0，被实现层；设备端内核同为 A 框，无独立符号）；公式与伪代码行双向锚定。
 - **编号活序**：公式/约束/用例/伪代码行编号与当前内容一一对应、永远连续——每次增删行都**当场重编编号**，所有引用（本文档、跨文档、实现注释、TRACEABILITY）随同一次修改全量联动更新；禁止留空洞、禁止只加尾部不重排。**伪代码行号必须是正整数且连续**（从 1 起逐行递增，禁撇号/字母后缀如 4′、8″，禁跳号）。
 - **行宽上限 80**：一行不超过 80 字符，**一个中文计 1 字符**——**一切文本全局生效**（文档正文、伪代码、代码、注释、docstring、表格、配置、任务书、评审意见、提交信息……只要是文本都算）；超长拆行，不塞行尾长注释。
 - **附件分阶段累计必读**：进入某阶段开工前，必须读完「阅读路由」
@@ -142,15 +142,15 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 ## 阅读路由（分阶段必读清单）
 
 附件读取模式 = **分阶段累计必读**（公共纪律「附件分阶段累计必读」）：
-SKILL.md（本文件）被调用即读；进入某阶段开工前，该阶段清单列出的每
-一份文件都必须已读——清单 = 当前 stage 附件 + 全部更早 stage 附件 +
-横切件，逐份列明如下，不豁免。
+SKILL.md（本文件）被调用即读；进入某阶段开工前，**该阶段清单与全部
+更早阶段清单的并集**中每一份文件都必须已读——每阶段只列**相对上一
+阶段的新增文件**，不重复罗列更早阶段的文件。
 
 references 分两族：`stage*` 与五阶段一一对应（进哪个阶段读哪份）；
 `shared-*` 为横切共用件。每阶段 = 1 份 stage 文件（规则+checklist）+
 1–2 份模板（assets，S3/S5 另含映射表模板）+ 至多 1 份 shared 深入件。
 
-**S1 问题形式化——必读清单**：
+**S1 问题形式化——新增**：
 
 - `references/stage1-formalization.md`
 - `assets/template-stage1-formalization.md`
@@ -158,71 +158,29 @@ references 分两族：`stage*` 与五阶段一一对应（进哪个阶段读哪
 - `references/shared-g-ops.md`（横切）
 - `references/shared-markdown-format.md`（横切）
 
-**S2 验证器方案——必读清单**（S1 清单全量 + 以下）：
+**S2 验证器方案——新增**（累计 S1）：
 
-- `references/stage1-formalization.md`
-- `assets/template-stage1-formalization.md`
-- `references/shared-rules-formalization.md`
-- `references/shared-g-ops.md`（横切）
-- `references/shared-markdown-format.md`（横切）
 - `references/stage2-verifier-proposal.md`
 - `assets/template-stage2-verifier-proposal.md`（§9 试金石必备）
 - `references/shared-rules-proposal.md`
 
-**S3 验证器实现——必读清单**（S2 清单全量 + 以下）：
+**S3 验证器实现——新增**（累计 S1–S2）：
 
-- `references/stage1-formalization.md`
-- `assets/template-stage1-formalization.md`
-- `references/shared-rules-formalization.md`
-- `references/stage2-verifier-proposal.md`
-- `assets/template-stage2-verifier-proposal.md`
-- `references/shared-rules-proposal.md`
-- `references/shared-g-ops.md`（横切）
-- `references/shared-markdown-format.md`（横切）
 - `references/stage3-verifier-impl.md`
 - `assets/template-stage3-verifier-impl.md`
 - `assets/traceability-template.md`
 - `references/shared-rules-implementation.md`
 
-**S4 求解器方案——必读清单**（S3 清单全量 + 以下）：
+**S4 求解器方案——新增**（累计 S1–S3）：
 
-- `references/stage1-formalization.md`
-- `assets/template-stage1-formalization.md`
-- `references/shared-rules-formalization.md`
-- `references/stage2-verifier-proposal.md`
-- `assets/template-stage2-verifier-proposal.md`
-- `references/shared-rules-proposal.md`
-- `references/stage3-verifier-impl.md`
-- `assets/template-stage3-verifier-impl.md`
-- `assets/traceability-template.md`
-- `references/shared-rules-implementation.md`
-- `references/shared-g-ops.md`（横切）
-- `references/shared-markdown-format.md`（横切）
 - `references/stage4-solver-proposal.md`
 - `assets/template-stage4-solver-proposal.md`（§1 验证器引用必备）
 - **`references/proof-forms.md`（证明义务一对五，硬门）**
 
-**S5 求解器实现——必读清单**（S4 清单全量 + 以下）：
+**S5 求解器实现——新增**（累计 S1–S4）：
 
-- `references/stage1-formalization.md`
-- `assets/template-stage1-formalization.md`
-- `references/shared-rules-formalization.md`
-- `references/stage2-verifier-proposal.md`
-- `assets/template-stage2-verifier-proposal.md`
-- `references/shared-rules-proposal.md`
-- `references/stage3-verifier-impl.md`
-- `assets/template-stage3-verifier-impl.md`
-- `assets/traceability-template.md`
-- `references/shared-rules-implementation.md`
-- `references/stage4-solver-proposal.md`
-- `assets/template-stage4-solver-proposal.md`
-- `references/proof-forms.md`
-- `references/shared-g-ops.md`（横切）
-- `references/shared-markdown-format.md`（横切）
 - `references/stage5-solver-impl.md`
 - `assets/template-stage5-solver-impl.md`
-- `assets/traceability-template.md`
-- `references/shared-rules-implementation.md`
 
 ## 交付前总门（全流程收口）
 
@@ -232,6 +190,6 @@ references 分两族：`stage*` 与五阶段一一对应（进哪个阶段读哪
 - [ ] 各写作阶段盲探已跑或有用户明示豁免？差集核验与采信在案（作者独立候选——S1 为歧义/边界清单——先于盲探报告落盘）？
 - [ ] 全部后台第三方任务（盲探/冷读/子代理）已结算归档，等待期未修改任何被审工件？
 - [ ] S5 解工件过验证器 PASS？
-- [ ] S4 证明义务矩阵一对五无空格、双向无孤儿？"显然"均带理由且未被评审质疑？离散化算法有连续侧引理？资源上界：时间/状态数参数化、内存/显存字节精确公式 + 对拍件在案？
+- [ ] S4 证明义务一对五无空格、双向无孤儿（含无 P 框孤儿）？行级对应与等价命题在案？"显然"均带理由且未被质疑？离散化算法有连续侧引理？资源上界：时间/状态数参数化、内存/显存字节精确公式 + 对拍件在案？最大轮数上限在工程章定义、终止块引用并证明？
 - [ ] 回退（若发生过）均已级联重核下游锚点，实证推翻的方案层结论已回写方案？
 - [ ] 全文无墓碑（所有产出文档）？

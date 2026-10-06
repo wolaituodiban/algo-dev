@@ -7,7 +7,7 @@
 
 ## 1. 输入与前置检查
 
-- 必需：《算法方案》文档（算法框 A0..Ak、算法内记号、式(n)、常量）；《问题形式化》文档——目标与约束语义的最终权威（机制充分性对照物）。
+- 必需：《算法方案》文档（工程化逻辑章的 A 框——含设备端内核节；朴素章 P 框是参考层、不是实现对象——S2/S4 同构；连同算法内记号、式(n)、常量）；《问题形式化》文档——目标与约束语义的最终权威（机制充分性对照物）。
 - 从《问题形式化》提取：验收用例 T1–T3、约束清单（每个机制都要能指认它保证的约束）。
 - 前置检查：方案是否通过自己的交付 checklist（行号齐、锚定齐）？方案本身没写完就开码 = 返工之源。
 
@@ -15,7 +15,7 @@
 
 问题文档 → 算法方案 → 映射表 → 代码。映射表（`../assets/traceability-template.md`）是任务清单兼验收清单：
 
-- 开工时从方案抄录**全部**可实现元素，一行不漏；
+- 开工时从方案抄录**全部**可实现元素，一行不漏（只抄工程化逻辑章 A 框——含设备端内核节；朴素章 P 框不进映射表——S3 朴素判官差分对拍属测试侧件，不进映射表）；
 - 每完成一项填代码位置、标 ✅；
 - **代码里不允许出现表外元素**——评审问"这个函数对应方案哪里"，答案必须是表中的一行；
 - 方案修订后先更新映射表再动代码。
@@ -61,14 +61,14 @@
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm 2（A2-L1–L5）；保证问题C1（简单路径，方案 5.111）。
+    方案锚点: Algorithm A2（A2-L1–L5）；保证问题C1（简单路径，方案 7.113）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
     输出:
         路径序列 P = [s, ..., t]
     主要逻辑:
-        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 5.111 保证。
+        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 7.113 保证。
     """
 ```
 
@@ -91,7 +91,7 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 2. **验收用例 → 测试**：问题文档 T1–T3 逐条变成可执行测试，测试名即用例号（`test_t1_triangle_shortcut`）；期望判定来自问题文档，不是实现自己的输出。
 3. **复杂度 → 抽查**：按方案 §复杂度构一个大数据点计时，量级不符 = 实现有偏差或方案分析有错——两者都要回查。
 4. **向量化声明 → 断言**：方案声明"GPU 可向量化"的框，验证实现无逐元素循环、无循环内 `.item()`/`int()` 等 GPU→CPU 同步；方案声明的串行点（如定解批）与轮间依赖写成注释断言——这是性能炸弹的标准形态，静默退化在计时抽查里可能被均值掩盖。
-5. **设备端内核 → 对拍**（方案工程化章 K?-L?? 内核）：内核与宿主参考路径对拍——**不要求浮点末位一致，其余需等价**（输出结构、非浮点量、接口与语义完全一致；浮点列带容差、非浮点列逐位），体例细则见 `shared-rules-proposal.md` §1.1。
+5. **设备端内核 → 对拍**（方案工程化逻辑章 A 框的设备端内核）：内核与宿主参考路径对拍——**不要求浮点末位一致，其余需等价**（输出结构、非浮点量、接口与语义完全一致；浮点列带容差、非浮点列逐位），体例细则见 `shared-rules-proposal.md` §1.1。
 
 ## 9. 偏差处理（发现方案有问题时）
 
@@ -146,30 +146,31 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 
 ## 完整范例（原文照录）：《A* 求解最短路径》的实现侧
 
-上游：阶段 S1 的《最短路径·问题形式化》（问题式(1)、问题C1、T1–T3）+ 阶段 S2/S4 的《A* 算法方案》（Algorithm 1/2、式(1)(2)、算法内记号）。本范例示范映射表、自底向上顺序与 docstring 写法，不重复方案本身。
+上游：阶段 S1 的《最短路径·问题形式化》（问题式(1)、问题C1、T1–T3）+ 阶段 S2/S4 的《A* 算法方案》（工程化逻辑章 A0/A1/A2、式(1)(2)、算法内记号；朴素章 P0/P1 是参考层，不进映射表）。本范例示范映射表、自底向上顺序与 docstring 写法，不重复方案本身。
 
 ## 1. 映射表（抄自 ../assets/traceability-template.md）
 
 | 方案元素 | 方案锚点 | 种类 | 代码元素 | 代码位置 | 状态 |
 |---|---|---|---|---|---|
-| f(n) = g(n) + h(n) | A1-L2/L11 ▷ 式(1) | L3 公式 | `f_estimate(g, h)` | astar/heuristics.py | ✅ |
+| f(n) = g(n) + h(n) | A0-L3/L12 ▷ 式(1) | L3 公式 | `f_estimate(g, h)` | astar/heuristics.py | ✅ |
 | h(n) = ‖pos(n)−pos(t)‖₂ | 式(2) | L3 公式 | `euclid_heuristic(n, t)` | astar/heuristics.py | ✅ |
-| Node（g/parent/Q 的作用对象） | A1 记号 | 共享对象 | `Node` frozen dataclass | astar/types.py | ✅ |
-| Algorithm 2: ReconstructPath | A2-L1–L5 | L2 子过程 | `reconstruct_path(parent, t)` | astar/paths.py | ✅ |
-| Algorithm 1: AStar 主循环 | A1-L1–L12 | L1 主流程 | `astar(g, s, t)` | astar/core.py | ✅ |
+| Node（g/parent/Q 的作用对象） | A0 记号 | 共享对象 | `Node` frozen dataclass | astar/types.py | ✅ |
+| Algorithm A2: ReconstructPathImpl | A2-L1–L5 | L2 子过程 | `reconstruct_path(parent, t)` | astar/paths.py | ✅ |
+| Algorithm A1: CheckPremises | A1-L1–L5 | L2 子过程 | `check_premises(g, w, h)` | astar/premises.py | ✅ |
+| Algorithm A0: AStarImpl 主循环 | A0-L1–L13 | L1 主流程 | `astar(g, s, t)` | astar/core.py | ✅ |
 | 问题文档参数（—） | 问题文档 §3 | 参数 | `GraphWeights` 配置对象 | astar/config.py | ✅ |
 
 ## 2. 自底向上实现顺序
 
 1. **L3**：`euclid_heuristic`、`f_estimate`——两个纯函数，手算例单测（三点坐标算 h，对答案）。
-2. **L2**：`reconstruct_path`——对照 A2-L1–L5 逐行；5.111（parent 链无环）写成 docstring 前置条件 + 断言。
-3. **L1**：`astar` 主循环——对照 A1-L1–L12；L8–L11 松弛分支逐行对齐；不可达分支（A1-L12）有测试。
+2. **L2**：`reconstruct_path`——对照 A2-L1–L5 逐行；`check_premises`——对照 A1-L1–L5 逐行；7.113（parent 链无环）写成 docstring 前置条件 + 断言。
+3. **L1**：`astar` 主循环——对照 A0-L1–L13；L9–L12 松弛分支逐行对齐；不可达分支（A0-L13）有测试。
 4. **验收**：T1（三角捷径返回直达边）、T2（s=t 单点）、T3（不连通报"不可达"）三项测试；复杂度抽查 O((V+E)·logV)。
 
 ## 3. 代码骨架（Python；共享对象 + docstring 示范）
 
 ```python
-# astar/types.py —— 共享对象：被 A1（主循环）与 A2（回溯）读写，故结构体化
+# astar/types.py —— 共享对象：被 A0（主循环）与 A2（回溯）读写，故结构体化
 from dataclasses import dataclass
 
 @dataclass(frozen=True)
@@ -197,27 +198,27 @@ def euclid_heuristic(n: Node, t: Node) -> float:
 def f_estimate(g: float, h: float) -> float:
     """估计全程代价。
 
-    方案锚点: 式(1)（f(n) = g(n) + h(n)），对应 A1-L2 与 A1-L11 的节点键。
+    方案锚点: 式(1)（f(n) = g(n) + h(n)），对应 A0-L3 与 A0-L12 的节点键。
     输入: g——当前已知起点代价；h——启发估计
     输出: f 值，用作优先队列键
-    主要逻辑: 二者直接相加，无截断（截断会破坏方案 5.14 的最优性前提）。
+    主要逻辑: 二者直接相加，无截断（截断会破坏方案 7.14 的最优性前提）。
     """
     return g + h
 ```
 
 ```python
-# astar/paths.py —— L2 子过程：函数名对应方案方法名 ReconstructPath
+# astar/paths.py —— L2 子过程：函数名对应方案方法名 ReconstructPathImpl
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm 2（A2-L1–L5）；保证问题C1（简单路径，方案 5.111）。
+    方案锚点: Algorithm A2（A2-L1–L5）；保证问题C1（简单路径，方案 7.113）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
     输出: 路径序列 P = [s, ..., t]
     主要逻辑: 从 t 沿 parent 链逐点前插，直到父指针为 None。
     """
-    assert t in parent, "A2 前置: 终点必须已被赋过 parent（A1-L10）"
+    assert t in parent, "A2 前置: 终点必须已被赋过 parent（A0-L11）"
     path = [t]                       # A2-L1: P ← [t]
     u = t
     while parent[u] is not None:     # A2-L2
@@ -226,7 +227,7 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     return path                      # A2-L5
 ```
 
-主流程 `astar(g, s, t)` 最后写：优先队列键用 `f_estimate`，松弛分支逐行对齐 A1-L8–L11，不可达返回语义对齐 A1-L12（"不可达"字符串/异常——与问题文档 §3 输出语义一致）。
+主流程 `astar(g, s, t)` 最后写：入口先调 `check_premises`（A0-L1），优先队列键用 `f_estimate`，松弛分支逐行对齐 A0-L9–L12，不可达返回语义对齐 A0-L13（"不可达"字符串/异常——与问题文档 §3 输出语义一致）。
 
 ## 4. 范例对照表
 
@@ -234,8 +235,8 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 |---|---|
 | 映射表封闭（无表外元素） | §1 表格 |
 | 自底向上 + 逐层销号 | §2 顺序 |
-| 共享对象结构体化 | `Node`（A1/A2 共用） |
+| 共享对象结构体化 | `Node`（A0/A2 共用） |
 | docstring 四要素 | 每个函数 |
 | 方案行号锚点注释 | `reconstruct_path` 内 `# A2-L1` 等 |
 | 无魔法数字 | 全部语义来自式(1)(2)，无数值常量需要命名（问题文档若给出参数则入 config） |
-| 偏差即停 | `f_estimate` docstring 明确"无截断"的理由来自方案 5.14 |
+| 偏差即停 | `f_estimate` docstring 明确"无截断"的理由来自方案 7.14 |
