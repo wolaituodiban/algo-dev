@@ -281,10 +281,13 @@ Algorithm A2: ReconstructPathImpl(parent, t)   Called by: A0-L8
 
 ## 6. 复杂度
 
-<调用拓扑>
+**调用拓扑**：
+
+```text
 Algorithm A0: WorkfrontSweep（每任务 1 次）
 ├─ Algorithm A1: RelaxFrontier（每轮 1 次，A0-L6；轮数 ≤ R_max）
 └─ Algorithm A2: ReconstructPathImpl（每定解 1 次，A0-L8）
+```
 
 | 操作（来源 A?-L??） | 单次/单位成本 | 频次阶 | 小计 | span（$T_\infty$ 贡献） |
 |---|---|---|---|---|
