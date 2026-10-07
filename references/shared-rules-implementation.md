@@ -25,18 +25,18 @@
 | 层 | 实现对象 | 完成判据（过不了不进上层） |
 |---|---|---|
 | L3 公式 | 每个 式(n) 一个纯函数：无副作用、只依赖入参 | 单元测试 = 手算数值例；函数 docstring 锚点 = 式(n) |
-| L2 子过程 | 方案中每个子过程一个函数，名字对应 | 对照 A?-L?? 逐行核验；该框的不变式写成断言；Input/Output 与方案框头一致 |
+| L2 子过程 | 方案中每个子过程一个函数，名字对应 | 对照映射表登记的行级对应逐行核验；该框的不变式写成断言；Input/Output 与方案框头一致 |
 | L1 主流程 | 主流程框（Algorithm 0）的装配 | 终止条件可测（正常终止 + 不可达分支）；输出语义 = 方案输出行 |
 | 验收 | — | T1–T3 全绿；复杂度抽查符合方案 §复杂度；向量化断言（批同构框无逐元素循环与循环内 GPU→CPU 同步）；方案声明内存/显存上界时附对拍件（分配量断言或显存画像，实测与公式差值逐项解释） |
 
-为什么自底向上：下层是纯函数最容易测；等主流程写完再回头调公式，错误定位成本是 O(全链)。方案的行号锚点在反向实现时正好当验收清单用——从最深层的 式(n) 开始逐个销号。
+为什么自底向上：下层是纯函数最容易测；等主流程写完再回头调公式，错误定位成本是 O(全链)。方案的行级对应（经映射表）在反向实现时正好当验收清单用——从最深层的 式(n) 开始逐个销号。
 
 ## 4. 一一对应细则
 
 - **命名转换**：方案方法名 → 语言命名规范（`ReconstructPath` → Python `reconstruct_path` / C# `ReconstructPath`），映射表记录转换，全文一致。
 - **一个子过程 = 一个函数**：不合并、不拆散、不内联"顺便优化"。性能优化在验收后做，且优化前在映射表登记原对应关系。
 - **参数对齐**：函数签名 = 方案框的 Input 行（几何常量组 → 一个参数结构体，见 §5）。
-- **锚点注释**：关键分支处代码注释带方案行号，如 `# A2-L9: gmin 门（式 11）`——评审 diff 时可直接跳回方案。每处锚点要真实对应，不decorative。
+- **代码注释锚稳定符号**：代码注释与 docstring 只锚算法名与 式(n)/§，如 `# StreamScore: 式(5) 打包`——评审 diff 时可直接跳回方案。**禁止行号锚 A?-L??**：方案插一行即失效，且注释错了不报错、无失效机制必腐化；行级对应的唯一载体 = 映射表（§2），逐行核验在映射表做。
 - **控制流忠实**：方案的 while/if 结构照抄，不换成等价的"更 Python 风格"写法；终止条件、边界分支（不可达/空集）一行不落。
 - **内核文件纯度**：`_triton.py`/`_cuda.cu`/`_warp.py` 内核文件只写
   本架构内核代码——设备分派、CPU 分支、宿主参考调用放宿主模块；
@@ -53,15 +53,13 @@
 
 ## 6. docstring 规范（四要素）
 
-行宽 ≤ 80 字符（一个中文计 1 字符）——一切文本全局生效（代码、注释、docstring、文档、表格、配置……只要是文本都算），超长拆行。
-
 模板（Python 风格；其他语言等价承载）：
 
 ```python
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm A2（A2-L1–L5）；保证问题C1（简单路径，方案 7.113）。
+    方案锚点: Algorithm A2 ReconstructPathImpl；保证问题C1（简单路径，方案 7.113）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
@@ -129,17 +127,6 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
    两条满足时，实现层一切皆可改：存储布局、数据流、流水线结构、
    执行载体。
 
-## 11. 常见病
-
-| 病症 | 后果 | 药方 |
-|---|---|---|
-| 从主流程开始写，公式边写边调 | 错误定位 O(全链)，方案锚点全废 | 自底向上 + 逐层销号 |
-| 代码里出现方案没有的函数/参数 | 方案-代码漂移，评审无法核对 | 映射表封闭性 |
-| 共享对象各模块自定义副本 | 字段悄悄不一致，语义 bug 温床 | 结构体单一定义点 |
-| docstring 只有一句话 | 方案语义在翻译中丢失 | 四要素模板 |
-| 魔法数字直接抄方案数值 | 调参与方案脱钩 | 命名常量 + 式号注释 |
-| 发现方案 bug 后"顺手"改代码不改方案 | 两份真相，比没有方案更糟 | 偏差即停 |
-
 ---
 
 # 附：完整范例——《SSSP 前沿松弛》方案的实现侧
@@ -150,7 +137,7 @@ def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
 
 | 方案元素 | 方案锚点 | 种类 | 代码元素 | 代码位置 | 状态 |
 |---|---|---|---|---|---|
-| 松弛式 d[v] ← min(d[v], d[u]+w) | A1-L4–5 ▷ 式(1) | L3 公式 | `relax_edges` 内核内联 | sssp/relax_edges_triton.py | ✅ |
+| 松弛式 d[v] ← min(d[v], d[u]+w) | A1-L4–5、式(1) | L3 公式 | `relax_edges` 内核内联 | sssp/relax_edges_triton.py | ✅ |
 | CSR 图（行偏移/列/权重，2\|E\|+\|V\| 项） | A1 记号 | 共享对象 | `CsrGraph` frozen dataclass | sssp/graph.py | ✅ |
 | Algorithm A1: RelaxFrontier | A1-L1–8 | L2 子过程·设备端内核 | `relax_edges[grid]`（Triton） | sssp/relax_edges_triton.py | ✅ |
 | Algorithm A2: ReconstructPathImpl | A2-L1–5 | L2 子过程 | `reconstruct_path(parent, t)` | sssp/paths.py | ✅ |
@@ -174,12 +161,12 @@ def relax_edges(row_off_ptr, col_ptr, w_ptr, f_ptr, d_ptr,
                 parent_ptr, nextf_ptr):
     """前沿顶点的邻接边并行松弛（单趟）。
 
-    方案锚点: Algorithm A1（A1-L1–8）；式(1) 松弛式；上界不变量
+    方案锚点: Algorithm A1 RelaxFrontier；式(1) 松弛式；上界不变量
     d ≥ δ（方案 7.21——原子最小值只降不漏）。
     输入: CSR 行偏移/列/权重；前沿顶点表；当前 d、parent
     输出: 原地更新的 d、parent；下轮前沿标记位图 nextf
     主要逻辑: 一线程一前沿顶点，展开 CSR 邻接段逐边比较，
-    原子最小值胜出者写 parent 并标记 nextf（A1-L5–7）。
+    原子最小值胜出者写 parent 并标记 nextf。
     """
 ```
 
@@ -193,7 +180,7 @@ def relax_edges(row_off_ptr, col_ptr, w_ptr, f_ptr, d_ptr,
 | 自底向上 + 逐层销号 | §2 顺序 |
 | 共享对象结构体化 | `CsrGraph`（A0/A1 共用） |
 | docstring 四要素 | `relax_edges` 内核 |
-| 方案行号锚点注释 | 内核体内 `# A1-L4` 等 |
+| 代码注释锚稳定符号 | `relax_edges` docstring 锚 Algorithm A1 RelaxFrontier 与 式(1)；行级对应归映射表 §1 |
 | 内核文件纯度 | `relax_edges_triton.py` 只写内核，接线归 core |
 | 朴素层差分对拍 | §2 第 4 步（P0 直译测试侧件） |
 | 偏差即停 | `relax_edges` docstring"只降不漏"来自方案 7.21 |
