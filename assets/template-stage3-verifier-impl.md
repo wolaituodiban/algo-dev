@@ -9,7 +9,7 @@
 |---|---|---|---|
 | 《验证器方案》 | <path> | <版本> | ☐ ↔《形式化》逐条核对 |
 | 《问题形式化》 | <path> | <版本> | （核对基准） |
-| 写作契约 | stage1-formalization.md + stage2-verifier-proposal.md | — | ☐ 已读 |
+| 写作契约 | stage1-formalization.md + stage-proposal.md（S2） | — | ☐ 已读 |
 
 - 方案引用的 `问题式(n)`/`问题Ck` 逐条对上现行《形式化》：<核对记录（存在且语义一致 / 漂移清单）>
 

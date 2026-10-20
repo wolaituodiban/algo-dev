@@ -11,7 +11,7 @@
 | 《问题形式化》 | <path> | <版本> | （核对基准） |
 | 《验证器方案》 | <path> | <版本> | ☐ ↔《形式化》一致 |
 | **《验证器实现》（可运行）** | <path> | <版本> | ☐ 复跑 smoke：判官能判 |
-| 写作契约 | stage1-formalization.md + stage4-solver-proposal.md | — | ☐ 已读 |
+| 写作契约 | stage1-formalization.md + stage-proposal.md（S4） | — | ☐ 已读 |
 
 ## 2. 映射表
 
