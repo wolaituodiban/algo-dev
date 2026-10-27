@@ -61,14 +61,14 @@
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm A2 ReconstructPathImpl；保证问题C1（简单路径，方案 7.114）。
+    方案锚点: Algorithm A2 ReconstructPathImpl；保证问题C1（简单路径，方案 7.143）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
     输出:
         路径序列 P = [s, ..., t]
     主要逻辑:
-        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 7.114 保证。
+        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 7.143 保证。
     """
 ```
 
