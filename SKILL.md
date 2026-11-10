@@ -185,7 +185,7 @@ SKILL.md（本文件）被调用即读；进入某阶段开工前，**该阶段�
 
 references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份）；
 `shared-*` 为横切共用件。每阶段 = 1 份 stage 文件（规则+checklist）+
-1–2 份模板（assets，S3/S5 另含映射表模板）+ 至多 1 份 shared 深入件。
+1 份模板（assets）+ 至多 1 份 shared 深入件。
 
 **S1 问题形式化——新增**：
 
@@ -205,7 +205,6 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 **S3 验证器实现——新增**（累计 S1–S2）：
 
 - `references/stage-implementation.md`（公共要求及S3差异）
-- `assets/template-stage3-verifier-impl.md`
 - `references/shared-rules-implementation.md`
 
 **S4 求解器方案——新增**（累计 S1–S3）：
@@ -216,7 +215,6 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 **S5 求解器实现——新增**（累计 S1–S4）：
 
 - `references/stage-implementation.md`（公共要求已读，补读S5差异）
-- `assets/template-stage5-solver-impl.md`
 
 ## 交付前总门（全流程收口）
 
