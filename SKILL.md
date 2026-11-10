@@ -137,7 +137,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   验收见`references/shared-rules-implementation.md` §8。
 - **项目独立**：目录、语言、设备、参数及工具约束来自本任务契约与
   目标项目显式规范；不沿用其他业务仓库或个人记忆中的项目政策。
-- **封闭系统**：各产出物的数量与章节以对应模板（`assets/template-*`、`assets/traceability-template.md`）为封闭清单，每章节允许的块与符号来源以对应规范（`references/shared-rules-*`）为封闭清单——清单之外的内容、章节与符号一律禁止，不设例外通道。
+- **封闭系统**：各产出物的数量与章节以对应模板（`assets/template-*`）为封闭清单，每章节允许的块与符号来源以对应规范（`references/shared-rules-*`）为封闭清单——清单之外的内容、章节与符号一律禁止，不设例外通道。
 - **锚点体系**：契约用 `问题式(n)`/`问题Ck`；方案计算只在 P/A 框，
   主流程为 P0/A0，内核同为 A 框，不设框外公式或方案式号。
   输入/输出/中间三表只列变量，逐项定义，禁封装、合并；
@@ -206,7 +206,6 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 
 - `references/stage-implementation.md`（公共要求及S3差异）
 - `assets/template-stage3-verifier-impl.md`
-- `assets/traceability-template.md`
 - `references/shared-rules-implementation.md`
 
 **S4 求解器方案——新增**（累计 S1–S3）：

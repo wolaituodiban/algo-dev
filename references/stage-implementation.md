@@ -66,7 +66,7 @@
      且均与《形式化》一致。判官缺失或与契约漂移，即停止实现，先补/修
      上游；不边补上游边写码。
 
-2. **建映射表**：拷贝 `../assets/traceability-template.md`，把方案中
+2. **建映射表**：把方案中
    全部可实现元素（S3：算法框/计算操作/共享对象/常量；S5：全部可实现
    元素）抄录成映射表。常量行必须填**值或定式**；方案只有“量级”
    “约”等模糊措辞 = 方案缺口，偏差即停回对应方案阶段。
@@ -152,7 +152,6 @@
 
 - 详细规范（映射表用法、各层完成判据、结构体设计、docstring 模板正反例、
   验收件、偏差流程）与完整范例见 `shared-rules-implementation.md`。
-- 映射表 + 验收对账骨架见 `../assets/traceability-template.md`。
 - **S3** 另读 `../assets/template-stage3-verifier-impl.md`。
 - **S5** 另读 `../assets/template-stage5-solver-impl.md`。
 - 实现子代理任务书结构、修复轮配方见 `shared-g-ops.md`。
