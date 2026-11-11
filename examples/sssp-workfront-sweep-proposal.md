@@ -8,7 +8,8 @@ GPU Methods for Single-Source Shortest Paths. IPDPS 2014——工作前沿、
 收敛与轮数界 = Bellman–Ford 路径松弛性质（CLRS）。
 
 > **问题文档**：《最短路径·问题形式化》（样例：`shortest-path-formalization.md`）
-> **契约摘要**：问题式(1) = 总长度最小；问题C1 = 简单路径；问题文档承诺 = 精确最优。
+> **契约摘要**：问题式(1) = 总长度最小；问题C1 = 简单路径。
+> **本算法承诺**：精确最优。
 
 ## 1. 问题引用（契约）
 
