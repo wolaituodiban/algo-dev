@@ -218,6 +218,7 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 
 - `references/stage-proposal.md`（公共要求已读，补读S4差异）
 - `assets/template-stage4-solver-proposal.md`（§1 验证器引用必备）
+- `examples/sssp-workfront-sweep-proposal.md`（完整范例）
 
 **S5 求解器实现——新增**（累计 S1–S4）：
 

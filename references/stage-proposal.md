@@ -202,7 +202,7 @@
 
 ## 按需阅读
 
-- 详细规范（格式细则、分层表、试金石数值锚定）与完整范例见
+- 详细规范（格式细则、分层表、试金石数值锚定）见
   `shared-rules-proposal.md`。
 - **S2** 文档骨架：拷贝
   `../assets/template-stage2-verifier-proposal.md` 起步填空，§8 试金石
