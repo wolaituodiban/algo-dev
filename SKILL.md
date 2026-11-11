@@ -202,7 +202,6 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 
 - `references/stage1-formalization.md`
 - `examples/shortest-path-formalization.md`（完整范例）
-- `references/shared-rules-formalization.md`
 - `references/shared-g-ops.md`（横切）
 - `references/shared-markdown-format.md`（横切）
 
