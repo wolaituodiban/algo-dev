@@ -208,6 +208,7 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 **S2 验证器方案——新增**（累计 S1）：
 
 - `references/stage-proposal.md`（公共要求及S2差异）
+- `examples/shortest-path-verifier-proposal.md`（完整范例）
 - **`references/proof-forms.md`（证明义务一对五，硬门）**
 
 **S3 验证器实现——新增**（累计 S1–S2）：

@@ -13,6 +13,10 @@ GPU Methods for Single-Source Shortest Paths. IPDPS 2014——工作前沿、
 
 ## 1. 问题引用（契约）
 
+**验证器引用**：
+- 《验证器方案》：`shortest-path-verifier-proposal.md`（当前工作区样例）
+- 《验证器实现》：待实现；本样例仅示范方案引用位置，不作为S5交付。
+
 | 契约项 | 引用 | 本算法如何对待 |
 |---|---|---|
 | 优化目标 | 问题式(1) | 精确求解——由 6.14 保证 |
