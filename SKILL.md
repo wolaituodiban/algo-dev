@@ -31,7 +31,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
    离散化算法带ε–δ连续侧引理；时间/状态数给参数化上界，显存按字段
    数量、位宽及生存期逐项推导字节精确峰值并对拍；内存不作要求。
    CUDA资源试金石调用与被测算法同入参的独立估计函数，返回字节数须
-   与文档独立推导值精确相等；细则见 `references/shared-rules-implementation.md` §8。
+   与文档独立推导值精确相等；细则见 `references/stage-implementation.md` §8。
    实测监控与量级估计不算证明；OOM归因须先对拍；失效硬报错。
    形式分类、模板与19条文献见 `references/proof-forms.md`，不剪枝。
 
@@ -134,7 +134,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 - **变量不得无必要地重复承载已有信息。**
 - **性能义务**：开发、重构、优化均须在方案内缩短相关试金石用时，
   覆盖算法、辅助函数与测试；方案计算量和资源未增的试金石不得变慢。
-  验收见`references/shared-rules-implementation.md` §8。
+  验收见`references/stage-implementation.md` §8。
 - **项目独立**：目录、语言、设备、参数及工具约束来自本任务契约与
   目标项目显式规范；不沿用其他业务仓库或个人记忆中的项目政策。
 - **单元测试入口**：Python 单元测试统一用 `python -m pytest`
@@ -174,7 +174,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   补丁与重构的人类审核代价同价（都等于重审试金石零回归）；重构的
   代价仅为单轮多付 token、潜在减少迭代轮次——默认倾向重构，约束
   只有忠于方案 + 试金石零回归（细则 →
-  `references/shared-rules-implementation.md` §10）。
+  `references/stage-implementation.md` §10）。
 
 ## 适用性裁剪
 
@@ -214,7 +214,6 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 **S3 验证器实现——新增**（累计 S1–S2）：
 
 - `references/stage-implementation.md`（公共要求及S3差异）
-- `references/shared-rules-implementation.md`
 
 **S4 求解器方案——新增**（累计 S1–S3）：
 
