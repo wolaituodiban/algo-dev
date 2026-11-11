@@ -140,9 +140,9 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 - **单元测试入口**：Python 单元测试统一用 `python -m pytest`
   `<测试路径>` 调用；禁止附加任何 CLI 开关，禁止通过环境变量
   配置运行行为。设备等运行条件由代码或项目配置自动判定。
-- **封闭系统**：各产出物的数量与章节以对应模板（`assets/template-*`）
-  或对应阶段规范（`references/stage-*`）为封闭清单；每章节允许的块与
-  符号来源以对应规范（`references/shared-rules-*`、
+- **封闭系统**：各产出物的数量与章节以对应阶段规范
+  （`references/stage-*`）为封闭清单；每章节允许的块与符号来源以
+  对应规范（`references/shared-rules-*`、
   `references/stage-proposal.md` 详细规范）为封闭清单——清单之外的
   内容、章节与符号一律禁止，不设例外通道。
 - **锚点体系**：契约用 `问题式(n)`/`问题Ck`；方案计算只在 P/A 框，
@@ -196,12 +196,12 @@ SKILL.md（本文件）被调用即读；进入某阶段开工前，**该阶段�
 
 references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份）；
 `shared-*` 为横切共用件。每阶段 = 1 份 stage 文件（规则+checklist）+
-至多 1 份模板（assets）+ 至多 1 份 shared 深入件。
+至多 1 份 shared 深入件；完整范例位于 `examples/`。
 
 **S1 问题形式化——新增**：
 
 - `references/stage1-formalization.md`
-- `assets/template-stage1-formalization.md`
+- `examples/shortest-path-formalization.md`（完整范例）
 - `references/shared-rules-formalization.md`
 - `references/shared-g-ops.md`（横切）
 - `references/shared-markdown-format.md`（横切）
