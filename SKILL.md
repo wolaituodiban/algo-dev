@@ -140,7 +140,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 - **单元测试入口**：Python 单元测试统一用 `python -m pytest`
   `<测试路径>` 调用；禁止附加任何 CLI 开关，禁止通过环境变量
   配置运行行为。设备等运行条件由代码或项目配置自动判定。
-- **封闭系统**：各产出物的数量与章节以对应模板（`assets/template-*`）为封闭清单，每章节允许的块与符号来源以对应规范（`references/shared-rules-*`）为封闭清单——清单之外的内容、章节与符号一律禁止，不设例外通道。
+- **封闭系统**：各产出物的数量与章节以对应模板（`assets/template-*`）为封闭清单，每章节允许的块与符号来源以对应规范（`references/shared-rules-*`、`references/stage-proposal.md` 详细规范）为封闭清单——清单之外的内容、章节与符号一律禁止，不设例外通道。
 - **锚点体系**：契约用 `问题式(n)`/`问题Ck`；方案计算只在 P/A 框，
   主流程为 P0/A0，内核同为 A 框，不设框外公式或方案式号。
   输入/输出/中间三表只列变量，逐项定义，禁封装、合并；
@@ -206,7 +206,6 @@ references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份�
 
 - `references/stage-proposal.md`（公共要求及S2差异）
 - `assets/template-stage2-verifier-proposal.md`（§8 试金石必备）
-- `references/shared-rules-proposal.md`
 - **`references/proof-forms.md`（证明义务一对五，硬门）**
 
 **S3 验证器实现——新增**（累计 S1–S2）：
