@@ -147,8 +147,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   顶层 pytest 的运行行为。
 - **封闭系统**：各产出物的数量与章节以对应阶段规范
   （`references/stage-*`）为封闭清单；每章节允许的块与符号来源以
-  对应规范（`references/shared-rules-*`、
-  `references/stage-proposal.md` 详细规范）为封闭清单——清单之外的
+  对应规范（`references/stage-proposal.md` 详细规范）为封闭清单——清单之外的
   内容、章节与符号一律禁止，不设例外通道。
 - **锚点体系**：契约用 `问题式(n)`/`问题Ck`；方案计算只在 P/A 框，
   主流程为 P0/A0，内核同为 A 框，不设框外公式或方案式号。
@@ -165,10 +164,9 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   128 字节，**一切文本全局生效**（文档正文、伪代码、代码、注释、
   docstring、表格、配置、任务书、评审意见、提交信息……只要是文本都算）；
   超长拆行，不得切断多字节编码。
-- **附件分阶段累计必读**：进入某阶段开工前，必须读完「阅读路由」
-  该阶段必读清单列出的**每一份**文件——清单 = 当前 stage 附件 +
-  全部更早 stage 附件 + 横切件，逐份列明、不豁免任何一份；只读当前
-  stage 附件就开工 = 违规。
+- **附件阶段独立必读**：进入某阶段开工前，必须读完「阅读路由」该阶段
+  清单列出的**每一份**文件——清单自足，不依赖任何更早阶段的清单；
+  同一会话已读过的文件不重读；只读当前 stage 附件就开工 = 违规。
 - **偏差即停**：任何阶段发现上游文档 bug/缺口/漂移，停下修上游、级联重核，再继续——禁止默默偏离、禁止将错就错、禁止边补上游边做本阶段。
 - **墓碑禁令**：不设"仲裁记录""修订记录"类章节；正文不写"原 XX 已废除/取代/退役"的对照表述——变更史实由 git 历史承载。
 - **落地格式一律 Markdown**，不产出 Word/PDF/飞书文档；文档修改一律用编辑类工具，禁 shell/python 内联改写。
@@ -194,40 +192,42 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 ## 阅读路由（分阶段必读清单）
 
-附件读取模式 = **分阶段累计必读**（公共纪律「附件分阶段累计必读」）：
-SKILL.md（本文件）被调用即读；进入某阶段开工前，**该阶段清单与全部
-更早阶段清单的并集**中每一份文件都必须已读——每阶段只列**相对上一
-阶段的新增文件**，不重复罗列更早阶段的文件。
+附件读取模式 = **阶段独立必读**（公共纪律「附件阶段独立必读」）：
+SKILL.md（本文件）被调用即读；进入某阶段开工前，读完该阶段清单的
+**每一份**文件——清单自足，不依赖任何更早阶段的清单；同一会话已
+读过的文件不重读。
 
-references 分两族：`stage*` 按阶段适用（S2/S4、S3/S5各共用一份）；
-`shared-*` 为横切共用件。每阶段 = 1 份 stage 文件（规则+checklist）+
-至多 1 份 shared 深入件；完整范例位于 `examples/`。
+**触发才读**：`references/shared-g-ops.md` 不绑定任何阶段——用户
+指定盲探或冷读评审时、S3/S5 首次下发实现任务书前、需要轮次命名/
+tmp 归档/用户自改方案接手规则时，整份读。
 
-**S1 问题形式化——新增**：
+**S1 问题形式化**：
 
 - `references/stage1-formalization.md`
 - `examples/shortest-path-formalization.md`（完整范例）
-- `references/shared-g-ops.md`（横切）
 - `references/shared-markdown-format.md`（横切）
 
-**S2 验证器方案——新增**（累计 S1）：
+**S2 验证器方案**：
 
 - `references/stage-proposal.md`（公共要求及S2差异）
-- `examples/shortest-path-verifier-proposal.md`（完整范例）
 - **`references/proof-forms.md`（证明义务一对五，硬门）**
+- `examples/shortest-path-verifier-proposal.md`（完整范例）
+- `references/shared-markdown-format.md`（横切）
 
-**S3 验证器实现——新增**（累计 S1–S2）：
+**S3 验证器实现**：
 
 - `references/stage-implementation.md`（公共要求及S3差异）
 
-**S4 求解器方案——新增**（累计 S1–S3）：
+**S4 求解器方案**：
 
-- `references/stage-proposal.md`（公共要求已读，补读S4差异）
+- `references/stage-proposal.md`（公共要求及S4差异）
+- **`references/proof-forms.md`（证明义务一对五，硬门）**
 - `examples/sssp-workfront-sweep-proposal.md`（完整范例）
+- `references/shared-markdown-format.md`（横切）
 
-**S5 求解器实现——新增**（累计 S1–S4）：
+**S5 求解器实现**：
 
-- `references/stage-implementation.md`（公共要求已读，补读S5差异）
+- `references/stage-implementation.md`（公共要求及S5差异）
 
 ## 交付前总门（全流程收口）
 
