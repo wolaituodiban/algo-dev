@@ -305,7 +305,9 @@ Algorithm A2: ReconstructPathImpl(parent, t)   Called by: A0-L12
 
 ## 6. 正确性
 
-> 体例（细则 → `proof-forms.md` §一「正确性章体例」）：每工程算法一个子节，每子节有且仅有五块；总命题首词 = 义务名 + 句号；小命题十进制编号、相邻命题之间空一行成行；健全性块只证明或引用P。
+> 体例（细则 → `proof-forms.md` §一「正确性章体例」）：每工程算法一个子节，
+每子节有且仅有五块；总命题首词 = 义务名 + 句号；小命题十进制编号、
+相邻命题之间空一行成行；健全性块只证明或引用P。
 
 ### 6.1 WorkfrontSweep（Algorithm A0）
 
