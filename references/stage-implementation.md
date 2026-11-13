@@ -206,14 +206,14 @@ CUDA资源估计函数属于测试侧对拍件，按§8登记在映射表的验�
 def reconstruct_path(parent: dict[Node, None | Node], t: Node) -> list[Node]:
     """沿父指针从终点回溯到起点。
 
-    方案锚点: Algorithm A2 ReconstructPathImpl；保证问题C1（简单路径，方案 6.143）。
+    方案锚点: Algorithm A2 ReconstructPathImpl；保证问题C1（简单路径，方案 6.043）。
     输入:
         parent: 父指针映射；parent[v] 为路径树上 v 的父节点，起点处为 None
         t: 终点节点
     输出:
         路径序列 P = [s, ..., t]
     主要逻辑:
-        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 6.143 保证。
+        从 t 沿 parent 链逐点前插，直到父指针为 None；链无环由方案 6.043 保证。
     """
 ```
 
@@ -359,7 +359,7 @@ CUDA错误2、`torch.OutOfMemoryError`可列入；Warp分配异常须有对应�
 ### 2. 自底向上实现顺序
 
 1. **L3**：A1松弛计算——手算例单测（金1：F={s} 三边，d[m]=1、d[t]=3）。
-2. **L2**：`reconstruct_path`——对照 A2-L1–6 逐行；`relax_edges` 内核——对照 A1-L1–8，与宿主参考路径对拍（浮点列容差、非浮点列逐位）；6.21（上界不变量 d ≥ δ）写成内核内断言。
+2. **L2**：`reconstruct_path`——对照 A2-L1–6 逐行；`relax_edges` 内核——对照 A1-L1–8，与宿主参考路径对拍（浮点列容差、非浮点列逐位）；6.11（上界不变量 d ≥ δ）写成内核内断言。
 3. **L1**：`sssp` 主循环——对照 A0-L1–12；每轮调内核并去重（A1-L8）；不可达分支（A0-L11）有测试。
 4. **验收**：金1–金4；抽查复杂度界，按方案§5对账。
 
@@ -374,7 +374,7 @@ def relax_edges(row_off_ptr, col_ptr, w_ptr, f_ptr, d_ptr,
     """前沿顶点的邻接边并行松弛（单趟）。
 
     方案锚点: Algorithm A1 RelaxFrontier；上界不变量
-    d ≥ δ（方案 6.21——原子最小值只降不漏）。
+    d ≥ δ（方案 6.11——原子最小值只降不漏）。
     输入: CSR 行偏移/列/权重；前沿顶点表；当前 d、parent
     输出: 原地更新的 d、parent；下轮前沿标记位图 nextf
     主要逻辑: 一线程一前沿顶点，展开 CSR 邻接段逐边比较，
@@ -395,7 +395,7 @@ def relax_edges(row_off_ptr, col_ptr, w_ptr, f_ptr, d_ptr,
 | docstring 四要素 | `relax_edges` 内核 |
 | 代码注释锚稳定符号 | `relax_edges` docstring 锚 Algorithm A1 RelaxFrontier 与章节；行级对应归映射表 §1 |
 | 内核文件纯度 | `relax_edges_triton.py` 只写内核，接线归 core |
-| 偏差即停 | `relax_edges` docstring"只降不漏"来自方案 6.21 |
+| 偏差即停 | `relax_edges` docstring"只降不漏"来自方案 6.11 |
 
 ## 按需阅读
 
