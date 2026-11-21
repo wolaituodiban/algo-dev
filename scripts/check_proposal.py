@@ -1,4 +1,4 @@
-"""Parse a proposal into a section tree and check structural rules."""
+"""Parse a proposal into a section tree and report all structural issues in one pass."""
 
 import argparse
 from dataclasses import dataclass, field
@@ -68,22 +68,69 @@ def chapters(root: Section) -> list[Section]:
     return result
 
 
+def split_document(text: str, sections: list[Section]) -> list[str]:
+    lines = text.splitlines(keepends=True)
+    segments = []
+    start = 1
+    for section in sections:
+        segments.append("".join(lines[start - 1:section.line - 1]))
+        start = section.line
+    segments.append("".join(lines[start - 1:]))
+    return segments
+
+
+def valid_preamble(segment: str) -> bool:
+    lines = [line for line in segment.splitlines() if line.strip()]
+    return len(lines) == 1 and re.match(r"^#(?!#)[ \t]+\S", lines[0]) is not None
+
+
+def valid_final_table(segment: str) -> bool:
+    lines = [line for line in segment.splitlines() if line.strip()]
+    if len(lines) < 3 or lines[0].strip() != "## 7. 备选方案对比":
+        return False
+    table = lines[1:]
+    if any(not line.lstrip().startswith("|") or not line.rstrip().endswith("|")
+           for line in table):
+        return False
+    return re.match(r"^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$", table[1]) is not None
+
+
 def check_file(path: Path) -> int:
     try:
-        root = split_sections(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        root = split_sections(text)
     except (OSError, UnicodeError) as error:
         print(f"ERROR {path}: {error}")
         return 2
-    present = {section.title for section in chapters(root)}
+    ordered = chapters(root)
+    present = {section.title for section in ordered}
     status = 0
     for title in REQUIRED_CHAPTERS:
         if title not in present:
             print(f"MISSING {path}: {title}")
             status = 1
-    for section in chapters(root):
+    for section in ordered:
         if section.title not in REQUIRED_CHAPTERS:
             print(f"EXTRA {path}: line {section.line}: {section.title}")
             status = 1
+    titles = [section.title for section in ordered]
+    for title in set(titles):
+        if titles.count(title) > 1:
+            print(f"EXTRA {path}: duplicate chapter: {title}")
+            status = 1
+    if titles != list(REQUIRED_CHAPTERS):
+        print(f"ORDER {path}: chapter order does not match the whitelist")
+        status = 1
+    segments = split_document(text, ordered)
+    if len(segments) != 8:
+        print(f"SEGMENTS {path}: expected 8 segments, got {len(segments)}")
+        status = 1
+    if not valid_preamble(segments[0]):
+        print(f"PREAMBLE {path}: only the document title is allowed before chapter 1")
+        status = 1
+    if len(segments) == 8 and not valid_final_table(segments[-1]):
+        print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
+        status = 1
     if status == 0:
         print(f"OK {path}")
     return status

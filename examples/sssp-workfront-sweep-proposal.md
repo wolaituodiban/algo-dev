@@ -1,16 +1,5 @@
 # 完整范例：《SSSP 前沿松弛》算法方案
 
-与阶段 S1 的《最短路径·问题形式化》范例**配对**——同一案例，问题在彼文档，
-算法在本文档。本例示范不同计算顺序的双层结构。文献出处——朴素层 Dijkstra（Dijkstra 1959；CLRS 体例）；工程层
-Workfront Sweep（Davidson, Baxter, Garland, Owens. Work-Efficient Parallel
-GPU Methods for Single-Source Shortest Paths. IPDPS 2014——工作前沿、
-原子最小值、逐轮去重、CSR 存储（总量 2e+v）与复杂度口径均出自该文）；
-收敛与轮数界 = Bellman–Ford 路径松弛性质（CLRS）。
-
-> **问题文档**：《最短路径·问题形式化》（样例：`shortest-path-formalization.md`）
-> **契约摘要**：问题式(1) = 总长度最小；问题C1 = 简单路径。
-> **本算法承诺**：精确最优。
-
 ## 1. 问题引用（契约）
 
 **验证器引用**：
