@@ -17,6 +17,35 @@ MIDDLE_CHAPTERS = (
     "## 6. 正确性",
 )
 CORE_IDEA = "朴素主流程。\n朴素子流程。\n\n工程困难。\n\n工程主流程。\n工程子流程。"
+VARIABLE_TABLE = "|变量|符号|语义|\n|---|---|---|\n|输入|$x$|给定输入|"
+PSEUDOCODE = """```text
+Algorithm P0: ReturnInput(x)
+输入: 输入x
+输出: 输入x
+
+1  return x
+```"""
+FLOWCHART = """**P0〈返回输入〉流程图**
+
+```mermaid
+flowchart TD
+    Start(["开始"]) --> Return(["P0-L1：返回输入"])
+```"""
+CHAPTER_THREE = f"""返回输入。
+
+**输入变量表**
+
+{VARIABLE_TABLE}
+
+**输出变量表**
+
+{VARIABLE_TABLE}
+
+**中间变量表**
+
+{VARIABLE_TABLE}
+
+{PSEUDOCODE}"""
 
 
 def proposal(
@@ -25,6 +54,7 @@ def proposal(
     before_chapter="",
     chapter_seven_extra="",
     core_idea=CORE_IDEA,
+    chapter_three=CHAPTER_THREE,
 ):
     lines = [title]
     if before_chapter:
@@ -34,6 +64,8 @@ def proposal(
         lines.extend([chapter, ""])
         if chapter == "## 2. 核心思想":
             lines.extend([core_idea, ""])
+        if chapter == "## 3. 朴素总体流程":
+            lines.extend([chapter_three, ""])
     lines.extend([
         "## 7. 备选方案对比",
         "|方案|取舍|",
@@ -51,6 +83,15 @@ def run_check(document, tmp_path, capsys):
     status = check_file(path)
     output = capsys.readouterr().out
     return status, output
+
+
+def run_chapter_three_check(chapter_three, tmp_path, capsys):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_three=chapter_three,
+    )
+    return run_check(document, tmp_path, capsys)
 
 
 def test_seven_chapters_pass(tmp_path, capsys):
@@ -131,3 +172,130 @@ def test_chapter_two_with_four_paragraphs_fails(tmp_path, capsys):
     status, output = run_check(document, tmp_path, capsys)
     assert status == 1
     assert "CORE_IDEA" in output
+
+
+def test_chapter_three_accepts_optional_flowchart(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(
+        "```text",
+        f"{FLOWCHART}\n\n```text",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_three_accepts_thirty_pseudocode_lines(tmp_path, capsys):
+    operations = "\n".join(f"{line}  x ← x" for line in range(1, 31))
+    chapter = CHAPTER_THREE.replace("1  return x", operations, 1)
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_three_rejects_extra_subsection(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(
+        "```text",
+        "### 补充说明\n\n额外内容。\n\n```text",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_rejects_multiline_introduction(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace("返回输入。", "第一行。\n第二行。", 1)
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_rejects_heading_as_introduction(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace("返回输入。", "### 一句话", 1)
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_requires_variable_tables(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(VARIABLE_TABLE, "输入为x。", 1)
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_requires_all_variable_tables(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(
+        f"**输出变量表**\n\n{VARIABLE_TABLE}\n\n",
+        "",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_missing_trailing_blocks_fails_cleanly(tmp_path, capsys):
+    chapter = CHAPTER_THREE.split("**输出变量表**", 1)[0]
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_requires_exact_variable_columns(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(
+        "|变量|符号|语义|",
+        "|变量|符号|语义|备注|",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_requires_specified_column_names(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(
+        "|变量|符号|语义|",
+        "|名称|符号|语义|",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_rejects_extra_flowchart_content(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(
+        "```text",
+        f"{FLOWCHART}\n\n流程图说明。\n\n```text",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_rejects_extra_pseudocode_content(tmp_path, capsys):
+    chapter = CHAPTER_THREE + "\n\n补充说明。"
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_requires_pseudocode(tmp_path, capsys):
+    chapter = CHAPTER_THREE.replace(PSEUDOCODE, "", 1)
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_three_rejects_more_than_thirty_pseudocode_lines(
+    tmp_path,
+    capsys,
+):
+    operations = "\n".join(f"{line}  x ← x" for line in range(1, 32))
+    chapter = CHAPTER_THREE.replace("1  return x", operations, 1)
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output

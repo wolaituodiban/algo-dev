@@ -139,6 +139,120 @@ def valid_core_idea(segment: str) -> bool:
     return len(paragraphs) == 3
 
 
+def skip_blank_lines(lines: list[str], position: int) -> int:
+    while position < len(lines) and not lines[position].strip():
+        position += 1
+    return position
+
+
+def table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|"):
+        return None
+    cells = re.split(r"(?<!\\)\|", stripped[1:-1])
+    return [cell.strip() for cell in cells]
+
+
+def parse_variable_table(lines: list[str], position: int) -> int | None:
+    position = skip_blank_lines(lines, position)
+    if position + 2 >= len(lines):
+        return None
+    header = table_cells(lines[position])
+    separator = table_cells(lines[position + 1])
+    if header != ["变量", "符号", "语义"] or separator is None:
+        return None
+    if len(separator) != 3:
+        return None
+    if any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator):
+        return None
+    position += 2
+    row_count = 0
+    while position < len(lines):
+        cells = table_cells(lines[position])
+        if cells is None:
+            break
+        if len(cells) != 3:
+            return None
+        row_count += 1
+        position += 1
+    return position if row_count else None
+
+
+def parse_code_fence(
+    lines: list[str],
+    position: int,
+    language: str,
+) -> tuple[list[str], int] | None:
+    position = skip_blank_lines(lines, position)
+    if position >= len(lines):
+        return None
+    opening = re.fullmatch(
+        rf"\s*(`{{3,}}|~{{3,}})[ \t]*{re.escape(language)}[ \t]*",
+        lines[position],
+    )
+    if opening is None:
+        return None
+    marker = opening.group(1)
+    closing = re.compile(
+        rf"\s*{re.escape(marker[0])}{{{len(marker)},}}[ \t]*",
+    )
+    end = position + 1
+    while end < len(lines) and closing.fullmatch(lines[end]) is None:
+        end += 1
+    if end == len(lines):
+        return None
+    return lines[position + 1:end], end + 1
+
+
+def valid_naive_overview(segment: str) -> bool:
+    lines = segment.splitlines()
+    if not lines or lines[0].strip() != f"## {REQUIRED_CHAPTERS[2]}":
+        return False
+    position = skip_blank_lines(lines, 1)
+    introduction_start = position
+    while position < len(lines) and lines[position].strip() != "**输入变量表**":
+        position += 1
+    if position == len(lines):
+        return False
+    introduction = [
+        line for line in lines[introduction_start:position] if line.strip()
+    ]
+    if len(introduction) != 1:
+        return False
+    introduction_line = introduction[0].strip()
+    if HEADING.match(introduction_line) or FENCE.match(introduction_line):
+        return False
+    if introduction_line.startswith("|") or re.match(r"^(?:[-+*]|\d+[.)])\s", introduction_line):
+        return False
+    if introduction_line.startswith("**") and introduction_line.endswith("**"):
+        return False
+    for title in ("输入变量表", "输出变量表", "中间变量表"):
+        if position >= len(lines) or lines[position].strip() != f"**{title}**":
+            return False
+        table_end = parse_variable_table(lines, position + 1)
+        if table_end is None:
+            return False
+        position = skip_blank_lines(lines, table_end)
+    if position < len(lines) and re.fullmatch(
+        r"\*\*P0.+流程图.*\*\*",
+        lines[position].strip(),
+    ):
+        flowchart = parse_code_fence(lines, position + 1, "mermaid")
+        if flowchart is None:
+            return False
+        position = skip_blank_lines(lines, flowchart[1])
+    pseudocode = parse_code_fence(lines, position, "text")
+    if pseudocode is None:
+        return False
+    body, position = pseudocode
+    if skip_blank_lines(lines, position) != len(lines):
+        return False
+    operation_count = sum(
+        re.match(r"^\s*\d+[ \t]+", line) is not None for line in body
+    )
+    return 1 <= operation_count <= 30
+
+
 def valid_final_table(segment: str) -> bool:
     lines = [line for line in segment.splitlines() if line.strip()]
     if len(lines) < 3 or lines[0].strip() != "## 7. 备选方案对比":
@@ -195,6 +309,10 @@ def check_file(path: Path) -> int:
     has_chapter_two = len(ordered) > 1 and ordered[1].title == REQUIRED_CHAPTERS[1]
     if len(segments) == 8 and has_chapter_two and not valid_core_idea(segments[2]):
         print(f"CORE_IDEA {path}: chapter 2 must contain exactly three paragraphs")
+        status = 1
+    has_chapter_three = len(ordered) > 2 and ordered[2].title == REQUIRED_CHAPTERS[2]
+    if len(segments) == 8 and has_chapter_three and not valid_naive_overview(segments[3]):
+        print(f"CHAPTER_THREE {path}: invalid content blocks or pseudocode line count")
         status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
