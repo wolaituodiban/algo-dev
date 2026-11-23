@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
+import unicodedata
 
 
 REQUIRED_CHAPTERS = (
@@ -38,6 +39,27 @@ LATEX_SYMBOLS = {
     "kappa": "κ",
     "gamma": "γ",
     "mu": "μ",
+}
+PSEUDOCODE_LATEX_SYMBOLS = {
+    **LATEX_SYMBOLS,
+    "alpha": "α",
+    "beta": "β",
+    "zeta": "ζ",
+    "eta": "η",
+    "theta": "θ",
+    "iota": "ι",
+    "lambda": "λ",
+    "nu": "ν",
+    "xi": "ξ",
+    "pi": "π",
+    "rho": "ρ",
+    "sigma": "σ",
+    "tau": "τ",
+    "upsilon": "υ",
+    "phi": "φ",
+    "chi": "χ",
+    "psi": "ψ",
+    "omega": "ω",
 }
 COMPLEXITY_HEADER = ["操作（来源行）", "单次/单位成本", "频次阶", "小计", "span"]
 RESOURCE_HEADER = ["操作（来源行）", "存活字段列表", "额外开销", "行内峰值"]
@@ -293,6 +315,7 @@ def parse_variable_table(
     symbols: set[str] | None,
     section: Section,
     line_offset: int,
+    declarations: list[tuple[int, str]] | None = None,
 ) -> tuple[int | None, list[Issue]]:
     issues = []
     position = skip_blank_lines(lines, position)
@@ -325,6 +348,8 @@ def parse_variable_table(
             ))
             position += 1
             continue
+        if declarations is not None:
+            declarations.append((line_offset + position, cells[1]))
         if symbols is not None:
             symbols.update(math_identifiers(cells[1]))
             for expression in MATH_SPAN.findall(cells[2]):
@@ -448,8 +473,10 @@ def algorithm_section_issues(
     symbols: set[str] | None = None,
     allow_sequence: bool = False,
     require_complexity: bool = False,
+    require_pseudocode_symbols: bool = False,
 ) -> list[Issue]:
     issues = []
+    declarations = []
     lines = segment.splitlines()
     line_offset = section.line
     heading = f"{'#' * section.level} {section.title}"
@@ -505,6 +532,7 @@ def algorithm_section_issues(
             table_symbols,
             section,
             line_offset,
+            declarations if require_pseudocode_symbols else None,
         )
         issues.extend(table_issues)
         if table_end is None:
@@ -539,6 +567,8 @@ def algorithm_section_issues(
         issues.append(Issue("PSEUDOCODE", pseudocode_line, "missing text block", section))
         return issues
     body, position = pseudocode
+    if require_pseudocode_symbols:
+        issues.extend(pseudocode_symbol_issues(declarations, body, section))
     header = next((line.strip() for line in body if line.strip()), "")
     if not header.startswith(f"Algorithm {algorithm}:"):
         issues.append(Issue("PSEUDOCODE_HEADER", pseudocode_line + 1, f"expected Algorithm {algorithm}", section))
@@ -640,6 +670,7 @@ def engineering_issues(
             symbols=set(),
             allow_sequence=True,
             require_complexity=True,
+            require_pseudocode_symbols=True,
         ))
     return issues
 
@@ -651,6 +682,92 @@ def canonical_variable(value: str) -> str:
     for name, glyph in LATEX_SYMBOLS.items():
         symbol = symbol.replace("\\" + name, glyph)
     return symbol.strip().strip("$`").replace(" ", "").replace("\\{", "{").replace("\\}", "}")
+
+
+STYLE_COMMAND = re.compile(
+    r"\\(widehat|widetilde|mathcal|mathbb|mathbf)\s*\{?\s*([A-Za-z])\s*\}?",
+)
+SUBSCRIPT_RUN = re.compile(r"[₀₁₂₃₄₅₆₇₈₉]+")
+SUBSCRIPT_DIGITS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+
+
+def variable_symbol_parts(value: str) -> list[str]:
+    value = canonical_variable(value)
+    parts = []
+    start = 0
+    depth = 0
+    for index, character in enumerate(value):
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth = max(0, depth - 1)
+        elif character == "," and depth == 0:
+            parts.append(value[start:index])
+            start = index + 1
+    parts.append(value[start:])
+    return [
+        re.split(r"\\in\b|∈", part, maxsplit=1)[0].strip()
+        for part in parts
+        if part.strip()
+    ]
+
+
+def normalize_pseudocode_text(value: str) -> str:
+    for name, glyph in PSEUDOCODE_LATEX_SYMBOLS.items():
+        value = value.replace("\\" + name, glyph)
+    value = STYLE_COMMAND.sub(lambda match: f"{match.group(1)}_{match.group(2)}", value)
+    value = value.replace("^\\downarrow", "↓").replace("^\\uparrow", "↑")
+    value = value.replace("\\downarrow", "↓").replace("\\uparrow", "↑")
+    value = value.replace("\\_", "_")
+    value = value.replace("\\left", "").replace("\\right", "")
+    for command in ("lvert", "rvert", "vert"):
+        value = value.replace("\\" + command, "|")
+    for command in ("lVert", "rVert", "Vert"):
+        value = value.replace("\\" + command, "‖")
+    value = value.replace("{", "").replace("}", "")
+    value = SUBSCRIPT_RUN.sub(
+        lambda match: "_" + match.group(0).translate(SUBSCRIPT_DIGITS),
+        value,
+    )
+    styled = []
+    for character in value:
+        name = unicodedata.name(character, "")
+        plain = unicodedata.normalize("NFKD", character)
+        style = None
+        if "MATHEMATICAL" in name and re.fullmatch(r"[A-Za-z]", plain):
+            if "SCRIPT" in name:
+                style = "mathcal"
+            elif "DOUBLE-STRUCK" in name:
+                style = "mathbb"
+            elif "BOLD" in name:
+                style = "mathbf"
+        styled.append(f"{style}_{plain}" if style else character)
+    value = unicodedata.normalize("NFKD", "".join(styled))
+    value = re.sub(r"([A-Za-z])\u0302", r"widehat_\1", value)
+    return re.sub(r"([A-Za-z])\u0303", r"widetilde_\1", value)
+
+
+def pseudocode_symbol_issues(
+    declarations: list[tuple[int, str]],
+    body: list[str],
+    section: Section,
+) -> list[Issue]:
+    issues = []
+    normalized_body = normalize_pseudocode_text("\n".join(body))
+    for line, declaration in declarations:
+        for symbol in variable_symbol_parts(declaration):
+            normalized = normalize_pseudocode_text(symbol).replace(" ", "")
+            if not normalized:
+                continue
+            pattern = rf"(?<![^\W\d]){re.escape(normalized)}(?![\w])"
+            if re.search(pattern, normalized_body) is None:
+                issues.append(Issue(
+                    "PSEUDOCODE_SYMBOL",
+                    line,
+                    f"not used in pseudocode: {symbol}",
+                    section,
+                ))
+    return issues
 
 
 def variable_table_symbols(lines: list[str], title: str) -> list[str]:

@@ -646,11 +646,118 @@ def test_chapter_five_rejects_text_after_complexity_table(tmp_path, capsys):
 
 def chapter_five_with_local_symbol(table_title, symbol):
     table = VARIABLE_TABLE.replace("$x$", f"${symbol}$")
-    return CHAPTER_FIVE.replace(
+    chapter = CHAPTER_FIVE.replace(
         f"**{table_title}**\n\n{VARIABLE_TABLE}",
         f"**{table_title}**\n\n{table}",
         1,
     )
+    return chapter.replace("1  return x", f"1  return {symbol}", 1)
+
+
+def test_chapter_five_requires_every_variable_symbol_in_pseudocode(
+        tmp_path, capsys,
+):
+    chapter = CHAPTER_FIVE
+    symbols = ("unused_input", "unused_output", "unused_intermediate")
+    for title, symbol in zip(("输入变量表", "输出变量表", "中间变量表"), symbols):
+        table = VARIABLE_TABLE.replace("$x$", f"${symbol}$")
+        chapter = chapter.replace(
+            f"**{title}**\n\n{VARIABLE_TABLE}",
+            f"**{title}**\n\n{table}",
+            1,
+        )
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert output.count("PSEUDOCODE_SYMBOL") == 3
+    for symbol in symbols:
+        row = f"|输入|${symbol}$|给定输入|"
+        source_line = document.splitlines().index(row) + 1
+        assert f"proposal.md:{source_line}: 5.0" in output
+        assert f"not used in pseudocode: {symbol}" in output
+
+
+def test_chapter_five_accepts_multiple_symbols_from_one_table_row(
+        tmp_path, capsys,
+):
+    input_table = VARIABLE_TABLE + "\n|路径参数|$k_{e,j},k_j$|两个符号|"
+    chapter = CHAPTER_FIVE.replace(
+        f"**输入变量表**\n\n{VARIABLE_TABLE}",
+        f"**输入变量表**\n\n{input_table}",
+        1,
+    )
+    chapter = chapter.replace("1  return x", "1  return x+k_{e,j}+k_j", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_symbol_usage_rule_does_not_apply_to_naive_chapters(
+        tmp_path, capsys,
+):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_three=CHAPTER_THREE.replace("$x$", "$unused_naive$"),
+        chapter_four=CHAPTER_FOUR.replace("$x$", "$unused_detail$"),
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_accepts_equivalent_unicode_symbol_forms(
+        tmp_path, capsys,
+):
+    replacements = (
+        ("输入变量表", r"$\{\widehat C_k\}$"),
+        ("输出变量表", r"$\mathcal G_A$"),
+        ("中间变量表", r"$\eta$"),
+    )
+    chapter = CHAPTER_FIVE
+    for title, symbol in replacements:
+        table = VARIABLE_TABLE.replace("$x$", symbol)
+        chapter = chapter.replace(
+            f"**{title}**\n\n{VARIABLE_TABLE}",
+            f"**{title}**\n\n{table}",
+            1,
+        )
+    chapter = chapter.replace(
+        "|输入|$\\eta$|给定输入|",
+        "|输入|$\\eta$|给定输入|\n|输出|$g1\\_pass$|给定输入|\n"
+        "|曲线|$\\{\\widetilde C_k\\}$|给定输入|",
+        1,
+    )
+    chapter = chapter.replace(
+        "1  return x",
+        "1  return Ĉ_k+𝒢_A+η+g1_pass+C̃_k",
+        1,
+    )
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_accepts_coefficients_subscripts_and_delimiters(
+        tmp_path, capsys,
+):
+    replacements = (
+        ("输入变量表", r"$\epsilon_{fp32}$"),
+        ("输出变量表", r"$C_3$"),
+        ("中间变量表", r"$\lvert P_e\rvert$"),
+    )
+    chapter = CHAPTER_FIVE
+    for title, symbol in replacements:
+        table = VARIABLE_TABLE.replace("$x$", symbol)
+        chapter = chapter.replace(
+            f"**{title}**\n\n{VARIABLE_TABLE}",
+            f"**{title}**\n\n{table}",
+            1,
+        )
+    chapter = chapter.replace("1  return x", "1  return 8ε_fp32+C₃+|P_e|", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
 
 
 def test_chapter_five_rejects_intermediate_symbol_in_cost(tmp_path, capsys):
@@ -1000,6 +1107,7 @@ def test_chapter_six_accepts_unicode_greek_equivalent(tmp_path, capsys):
         f"**输入变量表**\n\n{input_table}",
         1,
     )
+    chapter_five = chapter_five.replace("1  return x", "1  return ε", 1)
     gold = expanded_touchstone().replace("$x$=输入值\n**输入**", "$x$=输入值\n**输入**")
     gold = gold.replace("**输入**：A0\n$x$=输入值", "**输入**：A0\nε=0.1")
     chapter_six = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
