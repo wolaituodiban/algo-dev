@@ -67,6 +67,17 @@ Algorithm A0
 ```
 
 """ + CHAPTER_FIVE_SECTION + "\n\n" + COMPLEXITY_TABLE
+CHAPTER_SIX = """### 6.0 返回输入 ReturnInput（A0）
+
+6.01 健全性。返回输入。
+
+6.02 完备性。覆盖输入。
+
+6.03 终止性。单趟返回。
+
+6.04 最优性。N/A——只返回输入。
+
+6.05 资源峰值。N/A——纯CPU算法。"""
 
 
 def proposal(
@@ -78,6 +89,7 @@ def proposal(
     chapter_three=CHAPTER_THREE,
     chapter_four=CHAPTER_FOUR,
     chapter_five=CHAPTER_FIVE,
+    chapter_six=CHAPTER_SIX,
 ):
     lines = [title]
     if before_chapter:
@@ -93,6 +105,8 @@ def proposal(
             lines.extend([chapter_four, ""])
         if chapter == "## 5. 工程化逻辑":
             lines.extend([chapter_five, ""])
+        if chapter == "## 6. 正确性":
+            lines.extend([chapter_six, ""])
     lines.extend([
         "## 7. 备选方案对比",
         "|方案|取舍|",
@@ -135,6 +149,15 @@ def run_chapter_five_check(chapter_five, tmp_path, capsys):
         SOLVER_TITLE,
         SOLVER_REFERENCES,
         chapter_five=chapter_five,
+    )
+    return run_check(document, tmp_path, capsys)
+
+
+def run_chapter_six_check(chapter_six, tmp_path, capsys):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_six=chapter_six,
     )
     return run_check(document, tmp_path, capsys)
 
@@ -733,3 +756,105 @@ def test_chapter_five_rejects_content_between_title_and_table(tmp_path, capsys):
     assert status == 1
     assert "COMPLEXITY_CONTENT" in output
     assert f"proposal.md:{source_line}:" in output
+
+
+def expanded_touchstone():
+    return """**金1**
+**杀伤**：漏返回输入。
+**期望**：A0
+$x$=输入值
+**输入**：A0
+$x$=输入值"""
+
+
+def test_chapter_six_accepts_expanded_touchstone(tmp_path, capsys):
+    chapter = CHAPTER_SIX.replace("6.02", expanded_touchstone() + "\n\n6.02", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_six_rejects_extra_prose(tmp_path, capsys):
+    chapter = "额外说明。\n\n" + CHAPTER_SIX
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
+def test_chapter_six_rejects_touchstone_title_suffix(tmp_path, capsys):
+    chapter = CHAPTER_SIX.replace("6.02", expanded_touchstone() + "\n\n6.02", 1)
+    chapter = chapter.replace("**金1**", "**金1（T1）**　附加说明", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "TOUCHSTONE_TITLE" in output
+
+
+def test_chapter_six_requires_input_and_output_lines(tmp_path, capsys):
+    chapter = CHAPTER_SIX.replace("6.02", expanded_touchstone() + "\n\n6.02", 1)
+    chapter = chapter.replace("$x$=输入值\n", "", 2)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "EXPECTED_OUTPUT" in output
+    assert "INPUT" in output
+
+
+def test_chapter_six_requires_one_variable_per_line(tmp_path, capsys):
+    input_table = VARIABLE_TABLE + "\n|第二输入|$y$|第二输入|"
+    output_table = VARIABLE_TABLE + "\n|第二输出|$y$|第二输出|"
+    chapter_five = CHAPTER_FIVE.replace(
+        f"**输入变量表**\n\n{VARIABLE_TABLE}",
+        f"**输入变量表**\n\n{input_table}",
+        1,
+    )
+    chapter_five = chapter_five.replace(
+        f"**输出变量表**\n\n{VARIABLE_TABLE}",
+        f"**输出变量表**\n\n{output_table}",
+        1,
+    )
+    gold = expanded_touchstone().replace("$x$=输入值", "$x$=1；$y$=2")
+    chapter_six = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_five=chapter_five,
+        chapter_six=chapter_six,
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert "EXPECTED_OUTPUT" in output
+    assert "INPUT" in output
+
+
+def test_chapter_six_skips_resource_touchstones(tmp_path, capsys):
+    chapter = CHAPTER_SIX + "\n\n**金2（T8）**　资源峰值\n\n**构型T8**\n\n```text\n任意内容\n```"
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_six_rejects_unrelated_prose_in_nonresource_block(tmp_path, capsys):
+    chapter = CHAPTER_SIX.replace("6.05", "额外散文。\n\n6.05", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
+def test_chapter_six_accepts_unicode_greek_equivalent(tmp_path, capsys):
+    input_table = VARIABLE_TABLE.replace("$x$", "$\\epsilon$")
+    chapter_five = CHAPTER_FIVE.replace(
+        f"**输入变量表**\n\n{VARIABLE_TABLE}",
+        f"**输入变量表**\n\n{input_table}",
+        1,
+    )
+    gold = expanded_touchstone().replace("$x$=输入值\n**输入**", "$x$=输入值\n**输入**")
+    gold = gold.replace("**输入**：A0\n$x$=输入值", "**输入**：A0\nε=0.1")
+    chapter_six = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_five=chapter_five,
+        chapter_six=chapter_six,
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")

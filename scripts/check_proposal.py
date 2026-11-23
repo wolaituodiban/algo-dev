@@ -29,6 +29,15 @@ LATEX_COMMANDS = {
     "|", "_", "{", "}", "(", ")", "[", "]", "+", "-", "/",
 }
 MATH_FUNCTIONS = {"log", "ln", "exp", "min", "max", "sqrt"}
+LATEX_SYMBOLS = {
+    "epsilon": "ε",
+    "delta": "δ",
+    "ell": "ℓ",
+    "varphi": "φ",
+    "kappa": "κ",
+    "gamma": "γ",
+    "mu": "μ",
+}
 COMPLEXITY_HEADER = ["操作（来源行）", "单次/单位成本", "频次阶", "小计", "span"]
 
 
@@ -631,6 +640,268 @@ def engineering_issues(
     return issues
 
 
+def canonical_variable(value: str) -> str:
+    math_spans = MATH_SPAN.findall(value)
+    symbol = math_spans[0] if math_spans else value.strip()
+    symbol = symbol.split("=", 1)[0]
+    for name, glyph in LATEX_SYMBOLS.items():
+        symbol = symbol.replace("\\" + name, glyph)
+    return symbol.strip().strip("$`").replace(" ", "").replace("\\{", "{").replace("\\}", "}")
+
+
+def variable_table_symbols(lines: list[str], title: str) -> list[str]:
+    try:
+        position = lines.index(f"**{title}**")
+    except ValueError:
+        return []
+    position = skip_blank_lines(lines, position + 1)
+    if position + 1 >= len(lines):
+        return []
+    position += 2
+    symbols = []
+    while position < len(lines):
+        cells = table_cells(lines[position])
+        if cells is None:
+            break
+        if len(cells) == 3:
+            symbols.append(canonical_variable(cells[1]))
+        position += 1
+    return symbols
+
+
+def algorithm_io_maps(
+    lines: list[str],
+    naive_main: Section,
+    naive_details: Section,
+    engineering: Section,
+) -> dict[str, dict[str, list[str]]]:
+    maps = {
+        "P0": {
+            "input": variable_table_symbols(
+                lines[naive_main.line - 1:naive_details.line - 1],
+                "输入变量表",
+            ),
+            "output": variable_table_symbols(
+                lines[naive_main.line - 1:naive_details.line - 1],
+                "输出变量表",
+            ),
+        }
+    }
+    chapter_spans = [("P", naive_details), ("A", engineering)]
+    for prefix, chapter in chapter_spans:
+        for expected, section in enumerate(chapter.children):
+            end = (
+                chapter.children[expected + 1].line
+                if expected + 1 < len(chapter.children)
+                else len(lines) + 1
+            )
+            section_lines = lines[section.line - 1:end - 1]
+            maps[f"{prefix}{expected}"] = {
+                "input": variable_table_symbols(section_lines, "输入变量表"),
+                "output": variable_table_symbols(section_lines, "输出变量表"),
+            }
+    return maps
+
+
+def parse_algorithm_list(value: str) -> list[str] | None:
+    if re.fullmatch(r"[PA]\d+(?:/[PA]\d+)*", value.strip()) is None:
+        return None
+    return value.strip().split("/")
+
+
+def variable_line_symbol(line: str) -> str | None:
+    content = line.strip()
+    if content.startswith("- "):
+        content = content[2:].strip()
+    if "=" not in content:
+        return None
+    symbol, value = content.split("=", 1)
+    if not value.strip():
+        return None
+    return canonical_variable(symbol)
+
+
+def compare_variable_lines(
+    variable_lines: list[tuple[int, str]],
+    symbols: list[str],
+    code: str,
+    section: Section,
+) -> list[Issue]:
+    issues = []
+    for index, symbol in enumerate(symbols):
+        if index >= len(variable_lines):
+            line = variable_lines[-1][0] if variable_lines else section.line
+            issues.append(Issue(code, line, f"missing variable: {symbol}", section))
+            continue
+        line, content = variable_lines[index]
+        actual = variable_line_symbol(content)
+        if actual != symbol:
+            expected = f"expected {symbol}"
+            issues.append(Issue(code, line, expected, section))
+    for line, content in variable_lines[len(symbols):]:
+        issues.append(Issue(code, line, f"unexpected variable line: {content.strip()}", section))
+    return issues
+
+
+def touchstone_issues(
+    lines: list[str],
+    start: int,
+    section: Section,
+    io_maps: dict[str, dict[str, list[str]]],
+) -> tuple[int, list[Issue]]:
+    issues = []
+    line_offset = section.line
+    title = lines[start].strip()
+    if re.fullmatch(r"\*\*金\d+\*\*", title) is None:
+        issues.append(Issue("TOUCHSTONE_TITLE", line_offset + start, "expected 金n on one line", section))
+    position = skip_blank_lines(lines, start + 1)
+    if position >= len(lines) or not lines[position].strip().startswith("**杀伤**："):
+        issues.append(Issue("TOUCHSTONE_KILL", line_offset + position, "missing 杀伤", section))
+        return position, issues
+    position = skip_blank_lines(lines, position + 1)
+    expected_algorithms = None
+    if position >= len(lines) or not lines[position].strip().startswith("**期望**："):
+        issues.append(Issue("EXPECTED_HEADER", line_offset + position, "missing 期望", section))
+        return position, issues
+    expected_algorithms = parse_algorithm_list(lines[position].strip().removeprefix("**期望**："))
+    if expected_algorithms is None:
+        issues.append(Issue("EXPECTED_HEADER", line_offset + position, "invalid A/P algorithm list", section))
+    position += 1
+    expected_lines = []
+    while position < len(lines):
+        stripped = lines[position].strip()
+        if not stripped:
+            position += 1
+            continue
+        if stripped.startswith("**输入**：") or re.match(r"(?:6\.\d+|\*\*金\d+)", stripped):
+            break
+        expected_lines.append((line_offset + position, lines[position]))
+        position += 1
+    position = skip_blank_lines(lines, position)
+    input_algorithms = None
+    if position >= len(lines) or not lines[position].strip().startswith("**输入**："):
+        issues.append(Issue("INPUT_HEADER", line_offset + position, "missing 输入", section))
+        return position, issues
+    input_algorithms = parse_algorithm_list(lines[position].strip().removeprefix("**输入**："))
+    if input_algorithms is None:
+        issues.append(Issue("INPUT_HEADER", line_offset + position, "invalid A/P algorithm list", section))
+    position += 1
+    input_lines = []
+    while position < len(lines):
+        stripped = lines[position].strip()
+        if not stripped:
+            position += 1
+            continue
+        if re.match(r"(?:6\.\d+|\*\*金\d+)", stripped):
+            break
+        input_lines.append((line_offset + position, lines[position]))
+        position += 1
+    if (
+        expected_algorithms is not None
+        and input_algorithms is not None
+        and expected_algorithms != input_algorithms
+    ):
+        issues.append(Issue("ALGORITHM_MISMATCH", line_offset + start, "期望与输入的算法列表不一致", section))
+    algorithms = expected_algorithms or input_algorithms or []
+    unknown = [name for name in algorithms if name not in io_maps]
+    for name in unknown:
+        issues.append(Issue("ALGORITHM", line_offset + start, f"unknown algorithm: {name}", section))
+    if expected_algorithms is not None and not unknown:
+        symbols = [symbol for name in expected_algorithms for symbol in io_maps[name]["output"]]
+        issues.extend(compare_variable_lines(expected_lines, symbols, "EXPECTED_OUTPUT", section))
+    if input_algorithms is not None and not unknown:
+        symbols = [symbol for name in input_algorithms for symbol in io_maps[name]["input"]]
+        issues.extend(compare_variable_lines(input_lines, symbols, "INPUT", section))
+    return position, issues
+
+
+def skip_touchstone(lines: list[str], start: int) -> int:
+    position = start + 1
+    while position < len(lines):
+        stripped = lines[position].strip()
+        if re.match(r"(?:6\.\d+|\*\*金\d+)", stripped):
+            break
+        position += 1
+    return position
+
+
+def correctness_issues(
+    text: str,
+    chapter: Section,
+    next_chapter_line: int,
+    io_maps: dict[str, dict[str, list[str]]],
+) -> list[Issue]:
+    lines = text.splitlines()
+    children = chapter.children
+    issues = []
+    if not children:
+        return [Issue("CHAPTER_STRUCTURE", chapter.line, "missing subsections", chapter)]
+    prefix = lines[chapter.line:children[0].line - 1]
+    for offset, line in enumerate(prefix, chapter.line + 1):
+        if line.strip():
+            issues.append(Issue("CHAPTER_SIX_CONTENT", offset, line.strip(), chapter))
+    for expected, section in enumerate(children):
+        title_pattern = rf"6\.{expected}(?:\s|$)"
+        if section.level != 3 or re.match(title_pattern, section.title) is None:
+            issues.append(Issue("SECTION_NUMBER", section.line, f"expected subsection 6.{expected}", chapter))
+            continue
+        end = children[expected + 1].line if expected + 1 < len(children) else next_chapter_line
+        section_lines = lines[section.line - 1:end - 1]
+        seen = set()
+        resource_block = False
+        in_proposition = False
+        position = 1
+        while position < len(section_lines):
+            stripped = section_lines[position].strip()
+            if not stripped:
+                if not resource_block:
+                    in_proposition = False
+                position += 1
+                continue
+            main = re.match(r"^6\.(\d+)([1-5])\s+(健全性|完备性|终止性|最优性|资源峰值)。", stripped)
+            if main:
+                number = int(main.group(1))
+                obligation = int(main.group(2))
+                if number != expected:
+                    issues.append(Issue(
+                        "PROPOSITION_NUMBER",
+                        section.line + position,
+                        f"expected proposition 6.{expected}{obligation}",
+                        section,
+                    ))
+                if obligation in seen:
+                    issues.append(Issue("DUPLICATE_OBLIGATION", section.line + position, stripped, section))
+                seen.add(obligation)
+                resource_block = obligation == 5
+                in_proposition = True
+                position += 1
+                continue
+            if re.match(r"^6\.\d+", stripped):
+                in_proposition = True
+                position += 1
+                continue
+            if re.match(r"^\*\*金\d+", stripped):
+                in_proposition = False
+                if resource_block:
+                    position = skip_touchstone(section_lines, position)
+                    continue
+                position, touch_issues = touchstone_issues(section_lines, position, section, io_maps)
+                issues.extend(touch_issues)
+                continue
+            if not in_proposition:
+                issues.append(Issue("CHAPTER_SIX_CONTENT", section.line + position, stripped, section))
+            position += 1
+        for obligation in range(1, 6):
+            if obligation not in seen:
+                issues.append(Issue(
+                    "MISSING_OBLIGATION",
+                    section.line,
+                    f"missing obligation 6.{expected}{obligation}",
+                    section,
+                ))
+    return issues
+
+
 def report_section_issues(
     path: Path,
     chapter_code: str,
@@ -717,6 +988,13 @@ def check_file(path: Path) -> int:
     if len(segments) == 8 and has_chapter_five:
         issues = engineering_issues(text, ordered[4], ordered[5].line)
         report_section_issues(path, "CHAPTER_FIVE", issues)
+        if issues:
+            status = 1
+    has_chapter_six = len(ordered) > 6 and ordered[5].title == REQUIRED_CHAPTERS[5]
+    if len(segments) == 8 and has_chapter_six:
+        io_maps = algorithm_io_maps(text.splitlines(), ordered[2], ordered[3], ordered[4])
+        issues = correctness_issues(text, ordered[5], ordered[6].line, io_maps)
+        report_section_issues(path, "CHAPTER_SIX", issues)
         if issues:
             status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
