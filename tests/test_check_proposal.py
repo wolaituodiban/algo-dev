@@ -564,8 +564,12 @@ def test_chapter_four_reports_all_invalid_subsections(tmp_path, capsys):
     first = CHAPTER_FOUR.replace("|变量|符号|语义|", "|变量|符号|语义|备注|", 1)
     chapter = first + "\n\n" + second + "\n\n" + third
     document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_four=chapter)
-    first_line = document.splitlines().index("### 4.1 返回输入 ReturnInput") + 1
-    third_line = document.splitlines().index("### 4.3 返回输入 ReturnInput") + 1
+    bad_lines = [
+        number
+        for number, line in enumerate(document.splitlines(), 1)
+        if line == "|变量|符号|语义|备注|"
+    ]
+    first_line, third_line = bad_lines
     status, output = run_check(document, tmp_path, capsys)
     assert status == 1
     assert "SECTION" in output
@@ -595,8 +599,11 @@ def test_chapter_five_reports_all_invalid_subsections(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(y)$", 1)
     chapter += "\n\n" + second + "\n\n" + third
     document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter)
-    first_line = document.splitlines().index("### 5.0 返回输入 ReturnInput") + 1
-    third_line = document.splitlines().index("### 5.2 返回输入 ReturnInput") + 1
+    first_row = COMPLEXITY_TABLE.splitlines()[2].replace("$O(1)$", "$O(y)$", 1)
+    third_row = COMPLEXITY_TABLE.replace("A0", "A2").splitlines()[2]
+    third_row = third_row.replace("$O(1)$", "$O(y)$", 1)
+    first_line = document.splitlines().index(first_row) + 1
+    third_line = document.splitlines().index(third_row) + 1
     status, output = run_check(document, tmp_path, capsys)
     assert status == 1
     assert "SECTION" in output
@@ -658,3 +665,57 @@ def test_chapter_five_accepts_symbol_from_input_semantics(tmp_path, capsys):
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 0
     assert output.startswith("OK ")
+
+
+def test_chapter_five_reports_each_complexity_cell_error(tmp_path, capsys):
+    chapter = chapter_five_with_local_symbol("中间变量表", "z")
+    first_row = COMPLEXITY_TABLE.splitlines()[2]
+    bad_row = (
+        "|返回输入（A0-L1）|$O(z)$|$z$次|"
+        "平均：$O(z)$；最坏：$O(z)$|无效|"
+    )
+    chapter = chapter.replace(first_row, bad_row, 1)
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter)
+    source_line = document.splitlines().index(bad_row) + 1
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert output.count("SECTION ") == 4
+    assert output.count(f"proposal.md:{source_line}:") == 4
+    assert "COST_CELL" in output
+    assert "FREQUENCY_CELL" in output
+    assert output.count("BOUND_CELL") == 2
+    assert "non-input symbols: z" in output
+
+
+def test_chapter_five_reports_pseudocode_and_complexity_errors(tmp_path, capsys):
+    operations = "\n".join(f"{line}  x ← x" for line in range(1, 32))
+    chapter = CHAPTER_FIVE.replace("1  return x", operations, 1)
+    chapter = chapter.replace("\n\n" + COMPLEXITY_TABLE, "", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "PSEUDOCODE" in output
+    assert "COMPLEXITY_TABLE" in output
+    assert output.count("SECTION ") == 2
+
+
+def test_chapter_five_accepts_unicode_delimiters_around_input(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(∣x∣)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_accepts_standard_math_commands(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(\\lvert x\\rvert+\\deg(x))$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_does_not_report_numeric_subscript_as_symbol(tmp_path, capsys):
+    chapter = chapter_five_with_local_symbol("中间变量表", "C_3")
+    chapter = chapter.replace("$O(1)$", "$O(C_3)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "non-input symbols: C_3\n" in output
+    assert "3, C_3" not in output

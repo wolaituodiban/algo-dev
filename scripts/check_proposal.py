@@ -20,11 +20,12 @@ HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 LATEX_COMMAND = re.compile(r"\\([A-Za-z]+|.)")
 MATH_SPAN = re.compile(r"\$([^$]+)\$")
-IDENTIFIER = re.compile(r"[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*")
+IDENTIFIER = re.compile(r"(?:[^\W\d_]|_)\w*")
 LATEX_COMMANDS = {
     "left", "right", "cdot", "times", "frac", "sqrt", "log", "ln", "exp",
     "min", "max", "sum", "prod", "infty", "mathcal", "mathbb", "mathrm",
     "mathbf", "operatorname", "text", "lVert", "rVert", "Vert", "vert",
+    "lvert", "rvert", "sin", "cos", "tan", "deg", "arccos", "arcsin", "arctan",
     "|", "_", "{", "}", "(", ")", "[", "]", "+", "-", "/",
 }
 MATH_FUNCTIONS = {"log", "ln", "exp", "min", "max", "sqrt"}
@@ -37,6 +38,14 @@ class Section:
     level: int
     line: int
     children: list["Section"] = field(default_factory=list)
+
+
+@dataclass
+class Issue:
+    code: str
+    line: int
+    message: str
+    section: Section
 
 
 def split_sections(text: str) -> Section:
@@ -164,27 +173,38 @@ def table_cells(line: str) -> list[str] | None:
     return [cell.strip() for cell in cells]
 
 
-def math_identifiers(value: str) -> set[str]:
+def math_identifiers(value: str, expand: bool = True) -> set[str]:
     identifiers = {
         identifier.strip("_")
         for identifier in IDENTIFIER.findall(LATEX_COMMAND.sub("", value))
-        if identifier.strip("_")
+        if identifier.strip("_") and not identifier.isdecimal()
     }
-    for identifier in tuple(identifiers):
-        if "_" in identifier:
-            identifiers.update(part for part in identifier.split("_") if part)
+    if expand:
+        for identifier in tuple(identifiers):
+            if "_" in identifier:
+                identifiers.update(
+                    part
+                    for part in identifier.split("_")
+                    if part and not part.isdecimal()
+                )
     return identifiers
 
 
-def valid_math_expression(expression: str, symbols: set[str]) -> bool:
+def math_expression_problem(expression: str, symbols: set[str]) -> str | None:
+    problems = []
     commands = LATEX_COMMAND.findall(expression)
-    if any(command not in LATEX_COMMANDS for command in commands):
-        return False
-    identifiers = math_identifiers(expression)
-    return all(
-        identifier in symbols or identifier in MATH_FUNCTIONS
-        for identifier in identifiers
-    )
+    unsupported = sorted({command for command in commands if command not in LATEX_COMMANDS})
+    if unsupported:
+        problems.append("unsupported math commands: " + ", ".join(unsupported))
+    identifiers = math_identifiers(expression, expand=False)
+    unknown = sorted(identifiers - symbols - MATH_FUNCTIONS)
+    if unknown:
+        problems.append("non-input symbols: " + ", ".join(unknown))
+    return "; ".join(problems) if problems else None
+
+
+def valid_math_expression(expression: str, symbols: set[str]) -> bool:
+    return math_expression_problem(expression, symbols) is None
 
 
 def o_expression(cell: str) -> str | None:
@@ -205,57 +225,78 @@ def o_expression(cell: str) -> str | None:
     return expression if depth == 0 and expression else None
 
 
-def valid_cost_cell(cell: str, symbols: set[str]) -> bool:
+def cost_cell_problem(cell: str, symbols: set[str]) -> str | None:
     if cell.strip() in {"同上", "同左", "—"}:
-        return True
+        return None
     expression = o_expression(cell)
-    return expression is not None and valid_math_expression(expression, symbols)
+    if expression is None:
+        return "expected O(...) with input-scale symbols"
+    return math_expression_problem(expression, symbols)
 
 
-def valid_bound(bound: str, symbols: set[str], allow_unestablished: bool) -> bool:
-    markers = {"同上", "同左", "—"}
-    if allow_unestablished:
-        markers.add("未建立")
-    if bound.strip() in markers:
-        return True
-    return valid_cost_cell(bound, symbols)
+def valid_cost_cell(cell: str, symbols: set[str]) -> bool:
+    return cost_cell_problem(cell, symbols) is None
+
+
+def bound_cell_problem(cell: str, symbols: set[str]) -> str | None:
+    if cell.strip() in {"同上", "同左", "—"}:
+        return None
+    average, separator, worst = cell.partition("；最坏：")
+    if not separator or not average.startswith("平均："):
+        return "expected 平均：…；最坏：…"
+    problems = []
+    average_value = average.removeprefix("平均：")
+    if average_value.strip() not in {"同上", "同左", "—", "未建立"}:
+        problem = cost_cell_problem(average_value, symbols)
+        if problem:
+            problems.append("average: " + problem)
+    if worst.strip() not in {"同上", "同左", "—"}:
+        problem = cost_cell_problem(worst, symbols)
+        if problem:
+            problems.append("worst: " + problem)
+    return "; ".join(problems) if problems else None
 
 
 def valid_bound_cell(cell: str, symbols: set[str]) -> bool:
-    if cell.strip() in {"同上", "同左", "—"}:
-        return True
-    average, separator, worst = cell.partition("；最坏：")
-    if not separator or not average.startswith("平均："):
-        return False
-    return (
-        valid_bound(average.removeprefix("平均："), symbols, True)
-        and valid_bound(worst, symbols, False)
-    )
+    return bound_cell_problem(cell, symbols) is None
+
+
+def frequency_cell_problem(cell: str, symbols: set[str]) -> str | None:
+    problems = []
+    for expression in MATH_SPAN.findall(cell):
+        problem = math_expression_problem(expression, symbols)
+        if problem:
+            problems.append(problem)
+    return "; ".join(problems) if problems else None
 
 
 def valid_frequency_cell(cell: str, symbols: set[str]) -> bool:
-    return all(
-        valid_math_expression(expression, symbols)
-        for expression in MATH_SPAN.findall(cell)
-    )
+    return frequency_cell_problem(cell, symbols) is None
 
 
 def parse_variable_table(
     lines: list[str],
     position: int,
-    symbols: set[str] | None = None,
-) -> int | None:
+    symbols: set[str] | None,
+    section: Section,
+    line_offset: int,
+) -> tuple[int | None, list[Issue]]:
+    issues = []
     position = skip_blank_lines(lines, position)
     if position + 2 >= len(lines):
-        return None
+        issue = Issue("VARIABLE_TABLE", line_offset + position, "missing table", section)
+        return None, [issue]
     header = table_cells(lines[position])
     separator = table_cells(lines[position + 1])
-    if header != ["变量", "符号", "语义"] or separator is None:
-        return None
-    if len(separator) != 3:
-        return None
+    if header != ["变量", "符号", "语义"]:
+        issue = Issue("VARIABLE_HEADER", line_offset + position, "expected 变量|符号|语义", section)
+        return None, [issue]
+    if separator is None or len(separator) != 3:
+        issue = Issue("VARIABLE_SEPARATOR", line_offset + position + 1, "expected three columns", section)
+        return None, [issue]
     if any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator):
-        return None
+        issue = Issue("VARIABLE_SEPARATOR", line_offset + position + 1, "invalid separator", section)
+        return None, [issue]
     position += 2
     row_count = 0
     while position < len(lines):
@@ -263,14 +304,24 @@ def parse_variable_table(
         if cells is None:
             break
         if len(cells) != 3:
-            return None
+            issues.append(Issue(
+                "VARIABLE_ROW",
+                line_offset + position,
+                "expected three cells",
+                section,
+            ))
+            position += 1
+            continue
         if symbols is not None:
             symbols.update(math_identifiers(cells[1]))
             for expression in MATH_SPAN.findall(cells[2]):
                 symbols.update(math_identifiers(expression))
         row_count += 1
         position += 1
-    return position if row_count else None
+    if not row_count:
+        issues.append(Issue("VARIABLE_TABLE", line_offset + position, "missing rows", section))
+        return None, issues
+    return position, issues
 
 
 def parse_code_fence(
@@ -303,7 +354,10 @@ def parse_complexity_table(
     lines: list[str],
     position: int,
     symbols: set[str],
-) -> int | None:
+    section: Section,
+    line_offset: int,
+) -> tuple[int | None, list[Issue]]:
+    issues = []
     position = skip_blank_lines(lines, position)
     if position < len(lines) and re.match(
         r"^\*\*A\d+ 逐操作复杂度表\*\*",
@@ -311,14 +365,33 @@ def parse_complexity_table(
     ):
         position = skip_blank_lines(lines, position + 1)
     if position + 2 >= len(lines):
-        return None
-    if table_cells(lines[position]) != COMPLEXITY_HEADER:
-        return None
+        issue = Issue("COMPLEXITY_TABLE", line_offset + position, "missing table", section)
+        return None, [issue]
+    header = table_cells(lines[position])
+    if header != COMPLEXITY_HEADER:
+        issues.append(Issue(
+            "COMPLEXITY_HEADER",
+            line_offset + position,
+            "unexpected five-column header",
+            section,
+        ))
+        if header is None or len(header) != 5:
+            return None, issues
     separator = table_cells(lines[position + 1])
     if separator is None or len(separator) != 5:
-        return None
-    if any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator):
-        return None
+        issues.append(Issue(
+            "COMPLEXITY_SEPARATOR",
+            line_offset + position + 1,
+            "expected five columns",
+            section,
+        ))
+    elif any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator):
+        issues.append(Issue(
+            "COMPLEXITY_SEPARATOR",
+            line_offset + position + 1,
+            "invalid separator",
+            section,
+        ))
     position += 2
     row_count = 0
     while position < len(lines):
@@ -326,56 +399,99 @@ def parse_complexity_table(
         if cells is None:
             break
         if len(cells) != 5:
-            return None
-        if not valid_frequency_cell(cells[2], symbols):
-            return None
-        if not valid_cost_cell(cells[1], symbols):
-            return None
-        if not valid_bound_cell(cells[3], symbols):
-            return None
-        if not valid_bound_cell(cells[4], symbols):
-            return None
+            issues.append(Issue(
+                "COMPLEXITY_ROW",
+                line_offset + position,
+                "expected five cells",
+                section,
+            ))
+            position += 1
+            continue
+        checks = (
+            ("COST_CELL", 1, cost_cell_problem(cells[1], symbols)),
+            ("FREQUENCY_CELL", 2, frequency_cell_problem(cells[2], symbols)),
+            ("BOUND_CELL", 3, bound_cell_problem(cells[3], symbols)),
+            ("BOUND_CELL", 4, bound_cell_problem(cells[4], symbols)),
+        )
+        for code, _, problem in checks:
+            if problem:
+                issues.append(Issue(code, line_offset + position, problem, section))
         row_count += 1
         position += 1
-    return position if row_count else None
+    if not row_count:
+        issues.append(Issue("COMPLEXITY_TABLE", line_offset + position, "missing rows", section))
+        return None, issues
+    return position, issues
 
 
-def valid_algorithm_section(
+def algorithm_section_issues(
     segment: str,
-    heading: str,
+    section: Section,
     algorithm: str,
     symbols: set[str] | None = None,
     allow_sequence: bool = False,
     require_complexity: bool = False,
-) -> bool:
+) -> list[Issue]:
+    issues = []
     lines = segment.splitlines()
+    line_offset = section.line
+    heading = f"{'#' * section.level} {section.title}"
     if not lines or lines[0].strip() != heading:
-        return False
+        return [Issue("SECTION_HEADING", line_offset, "unexpected heading", section)]
     position = skip_blank_lines(lines, 1)
     introduction_start = position
     while position < len(lines) and lines[position].strip() != "**输入变量表**":
         position += 1
     if position == len(lines):
-        return False
+        return [Issue("VARIABLE_TABLE", line_offset + position, "missing 输入变量表", section)]
     introduction = [
         line for line in lines[introduction_start:position] if line.strip()
     ]
     if len(introduction) != 1:
-        return False
-    introduction_line = introduction[0].strip()
-    if HEADING.match(introduction_line) or FENCE.match(introduction_line):
-        return False
-    if introduction_line.startswith("|") or re.match(r"^(?:[-+*]|\d+[.)])\s", introduction_line):
-        return False
-    if introduction_line.startswith("**") and introduction_line.endswith("**"):
-        return False
+        issues.append(Issue(
+            "INTRODUCTION",
+            line_offset + introduction_start,
+            "expected exactly one source line",
+            section,
+        ))
+    else:
+        introduction_line = introduction[0].strip()
+        if HEADING.match(introduction_line) or FENCE.match(introduction_line):
+            issues.append(Issue(
+                "INTRODUCTION",
+                line_offset + introduction_start,
+                "heading or fence is not an introduction",
+                section,
+            ))
+        if introduction_line.startswith("|") or re.match(r"^(?:[-+*]|\d+[.)])\s", introduction_line):
+            issues.append(Issue(
+                "INTRODUCTION",
+                line_offset + introduction_start,
+                "table or list is not an introduction",
+                section,
+            ))
+        if introduction_line.startswith("**") and introduction_line.endswith("**"):
+            issues.append(Issue(
+                "INTRODUCTION",
+                line_offset + introduction_start,
+                "bold block is not an introduction",
+                section,
+            ))
     for table_index, title in enumerate(("输入变量表", "输出变量表", "中间变量表")):
         if position >= len(lines) or lines[position].strip() != f"**{title}**":
-            return False
+            issues.append(Issue("VARIABLE_TABLE", line_offset + position, f"missing {title}", section))
+            return issues
         table_symbols = symbols if table_index == 0 else None
-        table_end = parse_variable_table(lines, position + 1, table_symbols)
+        table_end, table_issues = parse_variable_table(
+            lines,
+            position + 1,
+            table_symbols,
+            section,
+            line_offset,
+        )
+        issues.extend(table_issues)
         if table_end is None:
-            return False
+            return issues
         position = skip_blank_lines(lines, table_end)
     diagram_types = set()
     while position < len(lines):
@@ -387,68 +503,79 @@ def valid_algorithm_section(
             break
         diagram_type = title.group(1)
         if diagram_type in diagram_types:
-            return False
+            issues.append(Issue("DIAGRAM", line_offset + position, "duplicate diagram type", section))
         if diagram_type == "时序图" and not allow_sequence:
-            return False
+            issues.append(Issue("DIAGRAM", line_offset + position, "sequence diagram not allowed", section))
         diagram_types.add(diagram_type)
         diagram = parse_code_fence(lines, position + 1, "mermaid")
         if diagram is None:
-            return False
+            issues.append(Issue("DIAGRAM", line_offset + position, "missing Mermaid block", section))
+            return issues
         first_line = next((line.strip() for line in diagram[0] if line.strip()), "")
         expected = "flowchart" if diagram_type == "流程图" else "sequenceDiagram"
         if re.match(rf"^{expected}(?:\s|$)", first_line) is None:
-            return False
+            issues.append(Issue("DIAGRAM", line_offset + position, f"expected {expected}", section))
         position = skip_blank_lines(lines, diagram[1])
+    pseudocode_line = line_offset + position
     pseudocode = parse_code_fence(lines, position, "text")
     if pseudocode is None:
-        return False
+        issues.append(Issue("PSEUDOCODE", pseudocode_line, "missing text block", section))
+        return issues
     body, position = pseudocode
     header = next((line.strip() for line in body if line.strip()), "")
     if not header.startswith(f"Algorithm {algorithm}:"):
-        return False
+        issues.append(Issue("PSEUDOCODE_HEADER", pseudocode_line + 1, f"expected Algorithm {algorithm}", section))
     operation_count = sum(
         re.match(r"^\s*\d+[ \t]+", line) is not None for line in body
     )
     if not 1 <= operation_count <= 30:
-        return False
+        issues.append(Issue(
+            "PSEUDOCODE",
+            pseudocode_line,
+            f"expected 1..30 operations, got {operation_count}",
+            section,
+        ))
     position = skip_blank_lines(lines, position)
     if require_complexity:
-        table_end = parse_complexity_table(lines, position, symbols or set())
+        table_end, table_issues = parse_complexity_table(
+            lines,
+            position,
+            symbols or set(),
+            section,
+            line_offset,
+        )
+        issues.extend(table_issues)
         if table_end is None:
-            return False
+            return issues
         position = skip_blank_lines(lines, table_end)
-        return skip_blank_lines(lines, position) == len(lines)
-    return position == len(lines)
+    if position != len(lines):
+        issues.append(Issue("TRAILING_CONTENT", line_offset + position, "content after final block", section))
+    return issues
 
 
 def naive_detail_issues(
     text: str,
     chapter: Section,
     next_chapter_line: int,
-) -> list[tuple[Section, str]]:
+) -> list[Issue]:
     lines = text.splitlines(keepends=True)
     children = chapter.children
     issues = []
     first_child_line = children[0].line if children else next_chapter_line
     prefix = lines[chapter.line - 1:first_child_line - 1]
     if any(line.strip() for line in prefix[1:]):
-        issues.append((chapter, "content outside subsections"))
+        issues.append(Issue("CHAPTER_STRUCTURE", chapter.line, "content outside subsections", chapter))
     if not children:
-        issues.append((chapter, "missing subsections"))
+        issues.append(Issue("CHAPTER_STRUCTURE", chapter.line, "missing subsections", chapter))
         return issues
     for expected, child in enumerate(children, start=1):
         title_pattern = rf"4\.{expected}(?:\s|$)"
         if child.level != 3 or re.match(title_pattern, child.title) is None:
-            issues.append((chapter, f"expected subsection 4.{expected}"))
+            issues.append(Issue("SECTION_NUMBER", child.line, f"expected subsection 4.{expected}", chapter))
             continue
         end = children[expected].line if expected < len(children) else next_chapter_line
         segment = "".join(lines[child.line - 1:end - 1])
-        if not valid_algorithm_section(
-            segment,
-            f"### {child.title}",
-            f"P{expected}",
-        ):
-            issues.append((child, "invalid content blocks or pseudocode line count"))
+        issues.extend(algorithm_section_issues(segment, child, f"P{expected}"))
     return issues
 
 
@@ -473,44 +600,44 @@ def engineering_issues(
     text: str,
     chapter: Section,
     next_chapter_line: int,
-) -> list[tuple[Section, str]]:
+) -> list[Issue]:
     lines = text.splitlines(keepends=True)
     children = chapter.children
     issues = []
     if not children:
-        return [(chapter, "missing subsections")]
+        return [Issue("CHAPTER_STRUCTURE", chapter.line, "missing subsections", chapter)]
     prefix = "".join(lines[chapter.line - 1:children[0].line - 1])
     if not valid_call_topology(prefix):
-        issues.append((chapter, "invalid call topology"))
+        issues.append(Issue("TOPOLOGY", chapter.line, "invalid call topology", chapter))
     for expected, child in enumerate(children):
         title_pattern = rf"5\.{expected}(?:\s|$)"
         if child.level != 3 or re.match(title_pattern, child.title) is None:
-            issues.append((chapter, f"expected subsection 5.{expected}"))
+            issues.append(Issue("SECTION_NUMBER", child.line, f"expected subsection 5.{expected}", chapter))
             continue
         end = children[expected + 1].line if expected + 1 < len(children) else next_chapter_line
         segment = "".join(lines[child.line - 1:end - 1])
-        if not valid_algorithm_section(
+        issues.extend(algorithm_section_issues(
             segment,
-            f"### {child.title}",
+            child,
             f"A{expected}",
             symbols=set(),
             allow_sequence=True,
             require_complexity=True,
-        ):
-            issues.append((child, "invalid algorithm section or complexity table"))
+        ))
     return issues
 
 
 def report_section_issues(
     path: Path,
     chapter_code: str,
-    issues: list[tuple[Section, str]],
+    issues: list[Issue],
 ) -> None:
-    for section, message in issues:
+    for issue in issues:
+        section = issue.section
         if section.level == 2:
-            print(f"{chapter_code} {path}: {message}")
+            print(f"{chapter_code} {path}:{issue.line}: {issue.code}: {issue.message}")
         else:
-            print(f"SECTION {path}:{section.line}: {section.title}: {message}")
+            print(f"SECTION {path}:{issue.line}: {section.title}: {issue.code}: {issue.message}")
 
 
 def valid_final_table(segment: str) -> bool:
@@ -572,13 +699,9 @@ def check_file(path: Path) -> int:
         status = 1
     has_chapter_three = len(ordered) > 2 and ordered[2].title == REQUIRED_CHAPTERS[2]
     if len(segments) == 8 and has_chapter_three:
-        valid = valid_algorithm_section(
-            segments[3],
-            f"## {REQUIRED_CHAPTERS[2]}",
-            "P0",
-        )
-        if not valid:
-            print(f"CHAPTER_THREE {path}: invalid content blocks or pseudocode line count")
+        issues = algorithm_section_issues(segments[3], ordered[2], "P0")
+        report_section_issues(path, "CHAPTER_THREE", issues)
+        if issues:
             status = 1
     has_chapter_four = len(ordered) > 4 and ordered[3].title == REQUIRED_CHAPTERS[3]
     if len(segments) == 8 and has_chapter_four:
