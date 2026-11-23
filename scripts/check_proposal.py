@@ -25,7 +25,8 @@ LATEX_COMMANDS = {
     "left", "right", "cdot", "times", "frac", "sqrt", "log", "ln", "exp",
     "min", "max", "sum", "prod", "infty", "mathcal", "mathbb", "mathrm",
     "mathbf", "operatorname", "text", "lVert", "rVert", "Vert", "vert",
-    "lvert", "rvert", "sin", "cos", "tan", "deg", "arccos", "arcsin", "arctan",
+    "lvert", "rvert", "lceil", "rceil", "lfloor", "rfloor",
+    "sin", "cos", "tan", "deg", "arccos", "arcsin", "arctan",
     "|", "_", "{", "}", "(", ")", "[", "]", "+", "-", "/",
 }
 MATH_FUNCTIONS = {"log", "ln", "exp", "min", "max", "sqrt"}
@@ -39,6 +40,9 @@ LATEX_SYMBOLS = {
     "mu": "μ",
 }
 COMPLEXITY_HEADER = ["操作（来源行）", "单次/单位成本", "频次阶", "小计", "span"]
+RESOURCE_HEADER = ["操作（来源行）", "存活字段列表", "额外开销", "行内峰值"]
+COMPUTE_HEADER = ["操作（来源行）", "详细计算", "汇总"]
+INTEGER_TRIPLE = re.compile(r"^\(\d+,\d+,\d+\)$")
 
 
 @dataclass
@@ -669,22 +673,52 @@ def variable_table_symbols(lines: list[str], title: str) -> list[str]:
     return symbols
 
 
+def algorithm_field_identifiers(lines: list[str]) -> set[str]:
+    identifiers = set()
+    for title in ("输入变量表", "输出变量表", "中间变量表"):
+        for symbol in variable_table_symbols(lines, title):
+            identifiers.update(math_identifiers(symbol))
+    return identifiers
+
+
+def variable_table_scale_identifiers(lines: list[str], title: str) -> set[str]:
+    identifiers = set()
+    try:
+        position = lines.index(f"**{title}**")
+    except ValueError:
+        return identifiers
+    position = skip_blank_lines(lines, position + 1) + 2
+    while position < len(lines):
+        cells = table_cells(lines[position])
+        if cells is None:
+            break
+        if len(cells) == 3:
+            for expression in MATH_SPAN.findall(cells[2]):
+                identifiers.update(math_identifiers(expression))
+        position += 1
+    return identifiers
+
+
+def algorithm_variable_identifiers(lines: list[str]) -> set[str]:
+    identifiers = algorithm_field_identifiers(lines)
+    for title in ("输入变量表", "输出变量表", "中间变量表"):
+        identifiers.update(variable_table_scale_identifiers(lines, title))
+    return identifiers
+
+
 def algorithm_io_maps(
     lines: list[str],
     naive_main: Section,
     naive_details: Section,
     engineering: Section,
-) -> dict[str, dict[str, list[str]]]:
+) -> dict[str, dict[str, object]]:
+    main_lines = lines[naive_main.line - 1:naive_details.line - 1]
     maps = {
         "P0": {
-            "input": variable_table_symbols(
-                lines[naive_main.line - 1:naive_details.line - 1],
-                "输入变量表",
-            ),
-            "output": variable_table_symbols(
-                lines[naive_main.line - 1:naive_details.line - 1],
-                "输出变量表",
-            ),
+            "input": variable_table_symbols(main_lines, "输入变量表"),
+            "output": variable_table_symbols(main_lines, "输出变量表"),
+            "fields": algorithm_field_identifiers(main_lines),
+            "variables": algorithm_variable_identifiers(main_lines),
         }
     }
     chapter_spans = [("P", naive_details), ("A", engineering)]
@@ -700,6 +734,8 @@ def algorithm_io_maps(
             maps[f"{prefix}{number}"] = {
                 "input": variable_table_symbols(section_lines, "输入变量表"),
                 "output": variable_table_symbols(section_lines, "输出变量表"),
+                "fields": algorithm_field_identifiers(section_lines),
+                "variables": algorithm_variable_identifiers(section_lines),
             }
     return maps
 
@@ -746,7 +782,7 @@ def compare_variable_lines(
 
 def joined_symbols(
     algorithms: list[str],
-    io_maps: dict[str, dict[str, list[str]]],
+    io_maps: dict[str, dict[str, object]],
     kind: str,
 ) -> list[str]:
     symbols = []
@@ -761,7 +797,7 @@ def touchstone_issues(
     lines: list[str],
     start: int,
     section: Section,
-    io_maps: dict[str, dict[str, list[str]]],
+    io_maps: dict[str, dict[str, object]],
 ) -> tuple[int, list[Issue]]:
     issues = []
     line_offset = section.line
@@ -829,21 +865,264 @@ def touchstone_issues(
     return position, issues
 
 
-def skip_touchstone(lines: list[str], start: int) -> int:
-    position = start + 1
+def resource_formula_problem(cell: str, variables: set[str]) -> str | None:
+    if cell == "0":
+        return None
+    match = re.fullmatch(r"\$([^$]+)\$", cell)
+    if match is None:
+        return "expected 0 or one $...$ formula"
+    return math_expression_problem(match.group(1), variables)
+
+
+def parse_resource_peak_table(
+    lines: list[str],
+    start: int,
+    section: Section,
+    fields: set[str],
+    variables: set[str],
+) -> tuple[int, list[Issue]]:
+    issues = []
+    line_offset = section.line
+    if table_cells(lines[start]) != RESOURCE_HEADER:
+        issues.append(Issue(
+            "RESOURCE_HEADER", line_offset + start,
+            "expected 操作（来源行）|存活字段列表|额外开销|行内峰值", section,
+        ))
+        return start + 1, issues
+    separator = table_cells(lines[start + 1]) if start + 1 < len(lines) else None
+    if separator is None or len(separator) != 4:
+        issues.append(Issue(
+            "RESOURCE_SEPARATOR", line_offset + start + 1,
+            "expected four columns", section,
+        ))
+        return start + 1, issues
+    position = start + 2
+    row_count = 0
+    while position < len(lines):
+        cells = table_cells(lines[position])
+        if cells is None:
+            break
+        if len(cells) != 4:
+            issues.append(Issue(
+                "RESOURCE_ROW", line_offset + position,
+                "expected four cells", section,
+            ))
+            position += 1
+            continue
+        live = cells[1]
+        if live != "无":
+            match = re.fullmatch(r"\$([^$]+)\$", live)
+            unknown = set() if match else {live}
+            if match:
+                unknown = math_identifiers(match.group(1)) - fields
+            if unknown:
+                issues.append(Issue(
+                    "LIVE_FIELD", line_offset + position,
+                    "undeclared live fields: " + ", ".join(sorted(unknown)), section,
+                ))
+        for column in (2, 3):
+            problem = resource_formula_problem(cells[column], variables)
+            if problem:
+                issues.append(Issue(
+                    "RESOURCE_SYMBOL", line_offset + position, problem, section,
+                ))
+        row_count += 1
+        position += 1
+    if not row_count:
+        issues.append(Issue(
+            "RESOURCE_TABLE", line_offset + start, "missing resource rows", section,
+        ))
+    return position, issues
+
+
+def parse_compute_table(
+    lines: list[str],
+    start: int,
+    section: Section,
+) -> tuple[int, list[Issue]]:
+    issues = []
+    line_offset = section.line
+    if start >= len(lines) or table_cells(lines[start]) != COMPUTE_HEADER:
+        issues.append(Issue(
+            "COMPUTE_HEADER", line_offset + start,
+            "expected 操作（来源行）|详细计算|汇总", section,
+        ))
+        return start + 1, issues
+    separator = table_cells(lines[start + 1]) if start + 1 < len(lines) else None
+    if separator is None or len(separator) != 3:
+        issues.append(Issue(
+            "COMPUTE_SEPARATOR", line_offset + start + 1,
+            "expected three columns", section,
+        ))
+        return start + 1, issues
+    position = start + 2
+    row_count = 0
+    while position < len(lines):
+        cells = table_cells(lines[position])
+        if cells is None:
+            break
+        if len(cells) != 3:
+            issues.append(Issue(
+                "COMPUTE_ROW", line_offset + position,
+                "expected three cells", section,
+            ))
+            position += 1
+            continue
+        if INTEGER_TRIPLE.fullmatch(cells[2]) is None:
+            issues.append(Issue(
+                "COMPUTE_SUMMARY", line_offset + position,
+                "expected an integer triple such as (1,2,3)", section,
+            ))
+        row_count += 1
+        position += 1
+    if not row_count:
+        issues.append(Issue(
+            "COMPUTE_TABLE", line_offset + start, "missing computation rows", section,
+        ))
+    return position, issues
+
+
+def resource_touchstone_issues(
+    lines: list[str],
+    start: int,
+    section: Section,
+    io_maps: dict[str, dict[str, object]],
+    algorithm: str,
+    kind: str,
+) -> tuple[int, list[Issue]]:
+    issues = []
+    line_offset = section.line
+    if re.fullmatch(r"\*\*金\d+\*\*", lines[start].strip()) is None:
+        issues.append(Issue(
+            "RESOURCE_ORDER", line_offset + start, "expected 金n", section,
+        ))
+    position = skip_blank_lines(lines, start + 1)
+    if position >= len(lines) or not lines[position].strip().startswith("**杀伤**："):
+        issues.append(Issue(
+            "TOUCHSTONE_KILL", line_offset + position, "missing 杀伤", section,
+        ))
+        return position, issues
+    position = skip_blank_lines(lines, position + 1)
+    if position >= len(lines) or not lines[position].strip().startswith("**期望**："):
+        issues.append(Issue(
+            "RESOURCE_EXPECTED", line_offset + position, "missing 期望", section,
+        ))
+        return position, issues
+    expected = lines[position].strip().removeprefix("**期望**：")
+    if kind in {"minimum", "target"} and re.search(r"R=\d+字节", expected) is None:
+        issues.append(Issue(
+            "RESOURCE_EXPECTED", line_offset + position,
+            "expected R=<integer>字节", section,
+        ))
+    if kind == "target" and "error=" not in expected:
+        issues.append(Issue(
+            "RESOURCE_EXPECTED", line_offset + position,
+            "target resource requires error", section,
+        ))
+    if kind == "compute" and re.search(r"\(\d+,\d+,\d+\)", expected) is None:
+        issues.append(Issue(
+            "RESOURCE_EXPECTED", line_offset + position,
+            "expected an integer triple", section,
+        ))
+    position = skip_blank_lines(lines, position + 1)
+    input_algorithms = None
+    if position < len(lines) and lines[position].strip().startswith("**输入**："):
+        value = lines[position].strip().removeprefix("**输入**：")
+        input_algorithms = parse_algorithm_list(value)
+    if input_algorithms != [algorithm]:
+        issues.append(Issue(
+            "INPUT_HEADER", line_offset + position,
+            f"expected input algorithm {algorithm}", section,
+        ))
+    position += 1
+    input_lines = []
     while position < len(lines):
         stripped = lines[position].strip()
-        if re.match(r"(?:6\.\d+|\*\*金\d+)", stripped):
+        if re.match(r"\*\*金\d+", stripped):
             break
+        cells = table_cells(stripped)
+        if cells and cells[0] == "操作（来源行）":
+            break
+        if stripped:
+            input_lines.append((line_offset + position, lines[position]))
         position += 1
-    return position
+    if input_algorithms == [algorithm]:
+        symbols = io_maps[algorithm]["input"]
+        issues.extend(compare_variable_lines(input_lines, symbols, "INPUT", section))
+    return position, issues
+
+
+def resource_issues(
+    lines: list[str],
+    start: int,
+    section: Section,
+    io_maps: dict[str, dict[str, object]],
+    algorithm: str,
+) -> list[Issue]:
+    issues = []
+    if "N/A" in lines[start]:
+        for position in range(start + 1, len(lines)):
+            stripped = lines[position].strip()
+            if stripped.startswith("|") or re.match(r"\*\*金\d+", stripped):
+                issues.append(Issue(
+                    "RESOURCE_NA", section.line + position,
+                    "N/A resource block cannot contain tables or touchstones", section,
+                ))
+        return issues
+    position = start + 1
+    while position < len(lines) and not lines[position].lstrip().startswith("|"):
+        if re.match(r"\*\*金\d+", lines[position].strip()):
+            return [Issue(
+                "RESOURCE_ORDER", section.line + position,
+                "resource proof must precede all resource touchstones", section,
+            )]
+        position += 1
+    if position == len(lines):
+        return [Issue(
+            "RESOURCE_TABLE", section.line + start,
+            "missing resource peak table after the proof", section,
+        )]
+    fields = io_maps[algorithm]["fields"]
+    variables = io_maps[algorithm]["variables"]
+    while position < len(lines):
+        position, table_issues = parse_resource_peak_table(
+            lines, position, section, fields, variables,
+        )
+        issues.extend(table_issues)
+        for kind in ("minimum", "target", "compute"):
+            position = skip_blank_lines(lines, position)
+            if position >= len(lines) or re.fullmatch(
+                r"\*\*金\d+\*\*", lines[position].strip(),
+            ) is None:
+                issues.append(Issue(
+                    "RESOURCE_ORDER", section.line + position,
+                    f"expected {kind} resource touchstone", section,
+                ))
+                return issues
+            position, touch_issues = resource_touchstone_issues(
+                lines, position, section, io_maps, algorithm, kind,
+            )
+            issues.extend(touch_issues)
+        position = skip_blank_lines(lines, position)
+        position, compute_issues = parse_compute_table(lines, position, section)
+        issues.extend(compute_issues)
+        position = skip_blank_lines(lines, position)
+        if position < len(lines) and table_cells(lines[position]) == RESOURCE_HEADER:
+            continue
+        if position != len(lines):
+            issues.append(Issue(
+                "RESOURCE_ORDER", section.line + position,
+                "unexpected content after the computation table", section,
+            ))
+        break
+    return issues
 
 
 def correctness_issues(
     text: str,
     chapter: Section,
     next_chapter_line: int,
-    io_maps: dict[str, dict[str, list[str]]],
+    io_maps: dict[str, dict[str, object]],
 ) -> list[Issue]:
     lines = text.splitlines()
     children = chapter.children
@@ -862,14 +1141,12 @@ def correctness_issues(
         end = children[expected + 1].line if expected + 1 < len(children) else next_chapter_line
         section_lines = lines[section.line - 1:end - 1]
         seen = set()
-        resource_block = False
         in_proposition = False
         position = 1
         while position < len(section_lines):
             stripped = section_lines[position].strip()
             if not stripped:
-                if not resource_block:
-                    in_proposition = False
+                in_proposition = False
                 position += 1
                 continue
             main = re.match(r"^6\.(\d+)([1-5])\s+(健全性|完备性|终止性|最优性|资源峰值)。", stripped)
@@ -886,7 +1163,13 @@ def correctness_issues(
                 if obligation in seen:
                     issues.append(Issue("DUPLICATE_OBLIGATION", section.line + position, stripped, section))
                 seen.add(obligation)
-                resource_block = obligation == 5
+                if obligation == 5:
+                    issues.extend(resource_issues(
+                        section_lines, position, section, io_maps, f"A{expected}",
+                    ))
+                    position = len(section_lines)
+                    in_proposition = False
+                    continue
                 in_proposition = True
                 position += 1
                 continue
@@ -896,9 +1179,6 @@ def correctness_issues(
                 continue
             if re.match(r"^\*\*金\d+", stripped):
                 in_proposition = False
-                if resource_block:
-                    position = skip_touchstone(section_lines, position)
-                    continue
                 position, touch_issues = touchstone_issues(section_lines, position, section, io_maps)
                 issues.extend(touch_issues)
                 continue

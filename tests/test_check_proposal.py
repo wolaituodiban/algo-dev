@@ -825,11 +825,165 @@ def test_chapter_six_requires_one_variable_per_line(tmp_path, capsys):
     assert "INPUT" in output
 
 
-def test_chapter_six_skips_resource_touchstones(tmp_path, capsys):
-    chapter = CHAPTER_SIX + "\n\n**金2（T8）**　资源峰值\n\n**构型T8**\n\n```text\n任意内容\n```"
-    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+def cuda_resource_chapter():
+    return CHAPTER_SIX.replace(
+        "6.05 资源峰值。N/A——纯CPU算法。",
+        """6.05 资源峰值。CUDA输入与临时量可同时存活。
+
+6.051 输入$x$在调用期间存活，临时量为$8x$字节。
+
+6.052 对拍件：按同一输入独立复算字节数。
+
+| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |
+|---|---|---|---|
+| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |
+
+**金1**
+**杀伤**：漏算最小输入。
+**期望**：R=8字节
+**输入**：A0
+$x$=1
+
+**金2**
+**杀伤**：漏算目标输入。
+**期望**：R=16字节；error={CUDA错误2}
+**输入**：A0
+$x$=2
+
+**金3**
+**杀伤**：漏算或重复计算。
+**期望**：(1,2,3)
+**输入**：A0
+$x$=1
+
+| 操作（来源行） | 详细计算 | 汇总 |
+|---|---|---|
+| 返回输入（A0-L1） | 一次双精度、两次单精度、三次整数操作 | (1,2,3) |""",
+    )
+
+
+def test_chapter_six_accepts_cuda_resource_sequence(tmp_path, capsys):
+    status, output = run_chapter_six_check(
+        cuda_resource_chapter(), tmp_path, capsys,
+    )
     assert status == 0
     assert output.startswith("OK ")
+
+
+def test_chapter_six_rejects_unstructured_resource_touchstones(tmp_path, capsys):
+    chapter = CHAPTER_SIX + "\n\n**金2（T8）**　资源峰值\n\n```text\n任意内容\n```"
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+
+
+def test_resource_peak_header_is_exact(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace("存活字段列表", "入行存活属主", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_HEADER" in output
+
+
+def test_resource_live_fields_must_be_declared(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
+        "| 返回输入（A0-L1） | $y$ | $8x$ | $8x$ |",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "LIVE_FIELD" in output
+
+
+def test_resource_formulas_must_use_declared_variables(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
+        "| 返回输入（A0-L1） | $x$ | $8y$ | $8x$ |",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_SYMBOL" in output
+
+
+def test_resource_formulas_accept_scale_symbols_from_semantics(tmp_path, capsys):
+    input_table = VARIABLE_TABLE.replace("给定输入", "含$n$个元素", 1)
+    chapter_five = CHAPTER_FIVE.replace(
+        f"**输入变量表**\n\n{VARIABLE_TABLE}",
+        f"**输入变量表**\n\n{input_table}",
+        1,
+    )
+    chapter_six = cuda_resource_chapter().replace("$8x$", "$8n$")
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_five=chapter_five,
+        chapter_six=chapter_six,
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_resource_touchstones_follow_required_order(tmp_path, capsys):
+    chapter = cuda_resource_chapter()
+    start = chapter.index("**金2**")
+    end = chapter.index("**金3**")
+    chapter = chapter[:start] + chapter[end:]
+    chapter = chapter.replace("**金3**", "**金2**", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_ORDER" in output
+
+
+def test_resource_peak_table_precedes_all_resource_touchstones(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |",
+        "**金0**\n**杀伤**：错位。\n**期望**：R=0字节\n**输入**：A0\n$x$=0\n\n"
+        "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_ORDER" in output
+
+
+def test_resource_expectation_is_numeric(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace("**期望**：R=8字节", "**期望**：A0", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_EXPECTED" in output
+
+
+def test_resource_budget_branches_repeat_complete_sequence(tmp_path, capsys):
+    chapter = cuda_resource_chapter()
+    marker = "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |"
+    branch = chapter[chapter.index(marker):]
+    branch = branch.replace("**金1**", "**金4**", 1)
+    branch = branch.replace("**金2**", "**金5**", 1)
+    branch = branch.replace("**金3**", "**金6**", 1)
+    status, output = run_chapter_six_check(
+        chapter + "\n\n" + branch, tmp_path, capsys,
+    )
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_compute_table_header_is_exact(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace("详细计算", "计算明细", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "COMPUTE_HEADER" in output
+
+
+def test_compute_summary_is_integer_triple(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "| 返回输入（A0-L1） | 一次双精度、两次单精度、三次整数操作 | (1,2,3) |",
+        "| 返回输入（A0-L1） | 一次双精度、两次单精度、三次整数操作 | 1次；(1,2,3) |",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "COMPUTE_SUMMARY" in output
 
 
 def test_chapter_six_rejects_unrelated_prose_in_nonresource_block(tmp_path, capsys):
