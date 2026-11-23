@@ -18,6 +18,16 @@ REQUIRED_CHAPTERS = (
 )
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+LATEX_COMMAND = re.compile(r"\\([A-Za-z]+|.)")
+IDENTIFIER = re.compile(r"[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*")
+LATEX_COMMANDS = {
+    "left", "right", "cdot", "times", "frac", "sqrt", "log", "ln", "exp",
+    "min", "max", "sum", "prod", "infty", "mathcal", "mathbb", "mathrm",
+    "mathbf", "operatorname", "text", "lVert", "rVert", "Vert", "vert",
+    "|", "_", "{", "}", "(", ")", "[", "]", "+", "-", "/",
+}
+MATH_FUNCTIONS = {"log", "ln", "exp", "min", "max", "sqrt"}
+COMPLEXITY_HEADER = ["操作（来源行）", "单次/单位成本", "频次阶", "小计", "span"]
 
 
 @dataclass
@@ -153,7 +163,80 @@ def table_cells(line: str) -> list[str] | None:
     return [cell.strip() for cell in cells]
 
 
-def parse_variable_table(lines: list[str], position: int) -> int | None:
+def math_identifiers(value: str) -> set[str]:
+    identifiers = {
+        identifier.strip("_")
+        for identifier in IDENTIFIER.findall(LATEX_COMMAND.sub("", value))
+        if identifier.strip("_")
+    }
+    for identifier in tuple(identifiers):
+        if "_" in identifier:
+            identifiers.update(part for part in identifier.split("_") if part)
+    return identifiers
+
+
+def valid_math_expression(expression: str, symbols: set[str]) -> bool:
+    commands = LATEX_COMMAND.findall(expression)
+    if any(command not in LATEX_COMMANDS for command in commands):
+        return False
+    identifiers = math_identifiers(expression)
+    return all(
+        identifier in symbols or identifier in MATH_FUNCTIONS
+        for identifier in identifiers
+    )
+
+
+def o_expression(cell: str) -> str | None:
+    value = cell.strip()
+    if len(value) >= 2 and value.startswith("$") and value.endswith("$"):
+        value = value[1:-1].strip()
+    if not value.startswith("O(") or not value.endswith(")"):
+        return None
+    depth = 0
+    for index, character in enumerate(value[1:], start=1):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0 or depth == 0 and index != len(value) - 1:
+                return None
+    expression = value[2:-1].strip()
+    return expression if depth == 0 and expression else None
+
+
+def valid_cost_cell(cell: str, symbols: set[str]) -> bool:
+    if cell.strip() in {"同上", "同左", "—"}:
+        return True
+    expression = o_expression(cell)
+    return expression is not None and valid_math_expression(expression, symbols)
+
+
+def valid_bound(bound: str, symbols: set[str], allow_unestablished: bool) -> bool:
+    markers = {"同上", "同左", "—"}
+    if allow_unestablished:
+        markers.add("未建立")
+    if bound.strip() in markers:
+        return True
+    return valid_cost_cell(bound, symbols)
+
+
+def valid_bound_cell(cell: str, symbols: set[str]) -> bool:
+    if cell.strip() in {"同上", "同左", "—"}:
+        return True
+    average, separator, worst = cell.partition("；最坏：")
+    if not separator or not average.startswith("平均："):
+        return False
+    return (
+        valid_bound(average.removeprefix("平均："), symbols, True)
+        and valid_bound(worst, symbols, False)
+    )
+
+
+def parse_variable_table(
+    lines: list[str],
+    position: int,
+    symbols: set[str] | None = None,
+) -> int | None:
     position = skip_blank_lines(lines, position)
     if position + 2 >= len(lines):
         return None
@@ -173,6 +256,8 @@ def parse_variable_table(lines: list[str], position: int) -> int | None:
             break
         if len(cells) != 3:
             return None
+        if symbols is not None:
+            symbols.update(math_identifiers(cells[1]))
         row_count += 1
         position += 1
     return position if row_count else None
@@ -204,7 +289,62 @@ def parse_code_fence(
     return lines[position + 1:end], end + 1
 
 
-def valid_algorithm_section(segment: str, heading: str, algorithm: str) -> bool:
+def parse_complexity_table(
+    lines: list[str],
+    position: int,
+    symbols: set[str],
+) -> int | None:
+    position = skip_blank_lines(lines, position)
+    if position < len(lines) and re.match(
+        r"^\*\*A\d+ 逐操作复杂度表\*\*",
+        lines[position].strip(),
+    ):
+        position = skip_blank_lines(lines, position + 1)
+    if position + 2 >= len(lines):
+        return None
+    if table_cells(lines[position]) != COMPLEXITY_HEADER:
+        return None
+    separator = table_cells(lines[position + 1])
+    if separator is None or len(separator) != 5:
+        return None
+    if any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator):
+        return None
+    position += 2
+    row_count = 0
+    while position < len(lines):
+        cells = table_cells(lines[position])
+        if cells is None:
+            break
+        if len(cells) != 5:
+            return None
+        if not valid_cost_cell(cells[1], symbols):
+            return None
+        if not valid_bound_cell(cells[3], symbols):
+            return None
+        if not valid_bound_cell(cells[4], symbols):
+            return None
+        row_count += 1
+        position += 1
+    return position if row_count else None
+
+
+def valid_derivation_notes(lines: list[str]) -> bool:
+    for line in lines:
+        if not line.strip():
+            continue
+        if HEADING.match(line) or FENCE.match(line) or table_cells(line) is not None:
+            return False
+    return True
+
+
+def valid_algorithm_section(
+    segment: str,
+    heading: str,
+    algorithm: str,
+    symbols: set[str] | None = None,
+    allow_sequence: bool = False,
+    require_complexity: bool = False,
+) -> bool:
     lines = segment.splitlines()
     if not lines or lines[0].strip() != heading:
         return False
@@ -229,34 +369,52 @@ def valid_algorithm_section(segment: str, heading: str, algorithm: str) -> bool:
     for title in ("输入变量表", "输出变量表", "中间变量表"):
         if position >= len(lines) or lines[position].strip() != f"**{title}**":
             return False
-        table_end = parse_variable_table(lines, position + 1)
+        table_end = parse_variable_table(lines, position + 1, symbols)
         if table_end is None:
             return False
         position = skip_blank_lines(lines, table_end)
-    if position < len(lines) and re.fullmatch(
-        rf"\*\*{algorithm}.+流程图.*\*\*",
-        lines[position].strip(),
-    ):
-        flowchart = parse_code_fence(lines, position + 1, "mermaid")
-        if flowchart is None:
+    diagram_types = set()
+    while position < len(lines):
+        title = re.fullmatch(
+            rf"\*\*{algorithm}.+(流程图|时序图).*",
+            lines[position].strip(),
+        )
+        if title is None:
+            break
+        diagram_type = title.group(1)
+        if diagram_type in diagram_types:
             return False
-        diagram = next((line.strip() for line in flowchart[0] if line.strip()), "")
-        if re.match(r"^flowchart(?:\s|$)", diagram) is None:
+        if diagram_type == "时序图" and not allow_sequence:
             return False
-        position = skip_blank_lines(lines, flowchart[1])
+        diagram_types.add(diagram_type)
+        diagram = parse_code_fence(lines, position + 1, "mermaid")
+        if diagram is None:
+            return False
+        first_line = next((line.strip() for line in diagram[0] if line.strip()), "")
+        expected = "flowchart" if diagram_type == "流程图" else "sequenceDiagram"
+        if re.match(rf"^{expected}(?:\s|$)", first_line) is None:
+            return False
+        position = skip_blank_lines(lines, diagram[1])
     pseudocode = parse_code_fence(lines, position, "text")
     if pseudocode is None:
         return False
     body, position = pseudocode
-    if skip_blank_lines(lines, position) != len(lines):
-        return False
     header = next((line.strip() for line in body if line.strip()), "")
     if not header.startswith(f"Algorithm {algorithm}:"):
         return False
     operation_count = sum(
         re.match(r"^\s*\d+[ \t]+", line) is not None for line in body
     )
-    return 1 <= operation_count <= 30
+    if not 1 <= operation_count <= 30:
+        return False
+    position = skip_blank_lines(lines, position)
+    if require_complexity:
+        table_end = parse_complexity_table(lines, position, symbols or set())
+        if table_end is None:
+            return False
+        position = skip_blank_lines(lines, table_end)
+        return valid_derivation_notes(lines[position:])
+    return position == len(lines)
 
 
 def valid_naive_details(text: str, chapter: Section, next_chapter_line: int) -> bool:
@@ -276,6 +434,53 @@ def valid_naive_details(text: str, chapter: Section, next_chapter_line: int) -> 
             segment,
             f"### {child.title}",
             f"P{expected}",
+        ):
+            return False
+    return True
+
+
+def valid_call_topology(segment: str) -> bool:
+    lines = segment.splitlines()
+    if not lines or lines[0].strip() != f"## {REQUIRED_CHAPTERS[4]}":
+        return False
+    position = skip_blank_lines(lines, 1)
+    if position >= len(lines) or lines[position].strip() != "**调用拓扑**：":
+        return False
+    topology = parse_code_fence(lines, position + 1, "text")
+    if topology is None:
+        return False
+    body, position = topology
+    first_line = next((line.strip() for line in body if line.strip()), "")
+    if not first_line.startswith("Algorithm A0"):
+        return False
+    return skip_blank_lines(lines, position) == len(lines)
+
+
+def valid_engineering_chapter(
+    text: str,
+    chapter: Section,
+    next_chapter_line: int,
+) -> bool:
+    lines = text.splitlines(keepends=True)
+    children = chapter.children
+    if not children:
+        return False
+    prefix = "".join(lines[chapter.line - 1:children[0].line - 1])
+    if not valid_call_topology(prefix):
+        return False
+    for expected, child in enumerate(children):
+        title_pattern = rf"5\.{expected}(?:\s|$)"
+        if child.level != 3 or re.match(title_pattern, child.title) is None:
+            return False
+        end = children[expected + 1].line if expected + 1 < len(children) else next_chapter_line
+        segment = "".join(lines[child.line - 1:end - 1])
+        if not valid_algorithm_section(
+            segment,
+            f"### {child.title}",
+            f"A{expected}",
+            symbols=set(),
+            allow_sequence=True,
+            require_complexity=True,
         ):
             return False
     return True
@@ -352,6 +557,11 @@ def check_file(path: Path) -> int:
     if len(segments) == 8 and has_chapter_four:
         if not valid_naive_details(text, ordered[3], ordered[4].line):
             print(f"CHAPTER_FOUR {path}: invalid subsections or algorithm blocks")
+            status = 1
+    has_chapter_five = len(ordered) > 5 and ordered[4].title == REQUIRED_CHAPTERS[4]
+    if len(segments) == 8 and has_chapter_five:
+        if not valid_engineering_chapter(text, ordered[4], ordered[5].line):
+            print(f"CHAPTER_FIVE {path}: invalid algorithms or complexity tables")
             status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")

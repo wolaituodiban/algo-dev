@@ -51,6 +51,22 @@ CHAPTER_FOUR = "### 4.1 返回输入 ReturnInput\n\n" + CHAPTER_THREE.replace(
     "Algorithm P1:",
     1,
 )
+COMPLEXITY_TABLE = """|操作（来源行）|单次/单位成本|频次阶|小计|span|
+|---|---|---|---|---|
+|返回输入（A0-L1）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
+|A0整体复杂度|—|—|平均：$O(1)$；最坏：$O(1)$|同上|"""
+CHAPTER_FIVE_SECTION = CHAPTER_FOUR.replace(
+    "### 4.1",
+    "### 5.0",
+    1,
+).replace("Algorithm P1:", "Algorithm A0:", 1)
+CHAPTER_FIVE = """**调用拓扑**：
+
+```text
+Algorithm A0
+```
+
+""" + CHAPTER_FIVE_SECTION + "\n\n" + COMPLEXITY_TABLE
 
 
 def proposal(
@@ -61,6 +77,7 @@ def proposal(
     core_idea=CORE_IDEA,
     chapter_three=CHAPTER_THREE,
     chapter_four=CHAPTER_FOUR,
+    chapter_five=CHAPTER_FIVE,
 ):
     lines = [title]
     if before_chapter:
@@ -74,6 +91,8 @@ def proposal(
             lines.extend([chapter_three, ""])
         if chapter == "## 4. 朴素分步展开":
             lines.extend([chapter_four, ""])
+        if chapter == "## 5. 工程化逻辑":
+            lines.extend([chapter_five, ""])
     lines.extend([
         "## 7. 备选方案对比",
         "|方案|取舍|",
@@ -107,6 +126,15 @@ def run_chapter_four_check(chapter_four, tmp_path, capsys):
         SOLVER_TITLE,
         SOLVER_REFERENCES,
         chapter_four=chapter_four,
+    )
+    return run_check(document, tmp_path, capsys)
+
+
+def run_chapter_five_check(chapter_five, tmp_path, capsys):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_five=chapter_five,
     )
     return run_check(document, tmp_path, capsys)
 
@@ -414,3 +442,108 @@ def test_chapter_four_rejects_more_than_thirty_pseudocode_lines(
     status, output = run_chapter_four_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "CHAPTER_FOUR" in output
+
+
+def test_chapter_five_accepts_registered_symbols_and_same_markers(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(x)$").replace("同上", "同左")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_accepts_sequence_diagram(tmp_path, capsys):
+    sequence = FLOWCHART.replace("P0", "A0").replace("流程图", "时序图")
+    sequence = sequence.replace("flowchart TD", "sequenceDiagram", 1)
+    chapter = CHAPTER_FIVE.replace(
+        "```text\nAlgorithm A0: ReturnInput",
+        f"{sequence}\n\n```text\nAlgorithm A0: ReturnInput",
+        1,
+    )
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_requires_complexity_table(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("\n\n" + COMPLEXITY_TABLE, "", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_requires_exact_complexity_header(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("|span|", "|span（$T_\\infty$ 贡献）|", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_rejects_cost_unit_suffix(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(1)$/顶点", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_rejects_extra_cell_text(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace(
+        "平均：$O(1)$；最坏：$O(1)$",
+        "平均：$O(1)$；最坏：$O(1)$串行",
+        1,
+    )
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_accepts_unestablished_average(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("平均：$O(1)$", "平均：未建立")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_five_rejects_unestablished_worst(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace(
+        "平均：$O(1)$；最坏：$O(1)$",
+        "平均：未建立；最坏：未建立",
+        1,
+    )
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_rejects_unregistered_symbol(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(y)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_rejects_natural_language_in_cost(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(顶点数)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_rejects_assignment_in_cost_cell(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$T_1=O(1)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_requires_call_topology(tmp_path, capsys):
+    chapter = "### 5.0" + CHAPTER_FIVE.split("### 5.0", 1)[1]
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
+
+
+def test_chapter_five_requires_matching_algorithm_number(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("Algorithm A0:", "Algorithm A1:", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FIVE" in output
