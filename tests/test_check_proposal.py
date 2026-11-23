@@ -398,7 +398,7 @@ def test_chapter_four_rejects_sequence_diagram(tmp_path, capsys):
     )
     status, output = run_chapter_four_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FOUR" in output
+    assert "SECTION" in output
 
 
 def test_chapter_four_rejects_content_outside_subsections(tmp_path, capsys):
@@ -423,14 +423,14 @@ def test_chapter_four_checks_subsection_contents(tmp_path, capsys):
     )
     status, output = run_chapter_four_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FOUR" in output
+    assert "SECTION" in output
 
 
 def test_chapter_four_requires_matching_algorithm_number(tmp_path, capsys):
     chapter = CHAPTER_FOUR.replace("Algorithm P1:", "Algorithm P0:", 1)
     status, output = run_chapter_four_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FOUR" in output
+    assert "SECTION" in output
 
 
 def test_chapter_four_rejects_more_than_thirty_pseudocode_lines(
@@ -441,7 +441,7 @@ def test_chapter_four_rejects_more_than_thirty_pseudocode_lines(
     chapter = CHAPTER_FOUR.replace("1  return x", operations, 1)
     status, output = run_chapter_four_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FOUR" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_accepts_registered_symbols_and_same_markers(tmp_path, capsys):
@@ -468,21 +468,21 @@ def test_chapter_five_requires_complexity_table(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("\n\n" + COMPLEXITY_TABLE, "", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_requires_exact_complexity_header(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("|span|", "|span（$T_\\infty$ 贡献）|", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_rejects_cost_unit_suffix(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(1)$/顶点", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_rejects_extra_cell_text(tmp_path, capsys):
@@ -493,7 +493,7 @@ def test_chapter_five_rejects_extra_cell_text(tmp_path, capsys):
     )
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_accepts_unestablished_average(tmp_path, capsys):
@@ -511,28 +511,28 @@ def test_chapter_five_rejects_unestablished_worst(tmp_path, capsys):
     )
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_rejects_unregistered_symbol(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(y)$", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_rejects_natural_language_in_cost(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(顶点数)$", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_rejects_assignment_in_cost_cell(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("$O(1)$", "$T_1=O(1)$", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
 
 
 def test_chapter_five_requires_call_topology(tmp_path, capsys):
@@ -546,4 +546,69 @@ def test_chapter_five_requires_matching_algorithm_number(tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace("Algorithm A0:", "Algorithm A1:", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "CHAPTER_FIVE" in output
+    assert "SECTION" in output
+
+
+def test_chapter_four_reports_all_invalid_subsections(tmp_path, capsys):
+    second = CHAPTER_FOUR.replace("### 4.1", "### 4.2", 1).replace(
+        "Algorithm P1:",
+        "Algorithm P2:",
+        1,
+    )
+    third = CHAPTER_FOUR.replace("### 4.1", "### 4.3", 1).replace(
+        "Algorithm P1:",
+        "Algorithm P3:",
+        1,
+    )
+    third = third.replace("|变量|符号|语义|", "|变量|符号|语义|备注|", 1)
+    first = CHAPTER_FOUR.replace("|变量|符号|语义|", "|变量|符号|语义|备注|", 1)
+    chapter = first + "\n\n" + second + "\n\n" + third
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_four=chapter)
+    first_line = document.splitlines().index("### 4.1 返回输入 ReturnInput") + 1
+    third_line = document.splitlines().index("### 4.3 返回输入 ReturnInput") + 1
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert "SECTION" in output
+    assert f"proposal.md:{first_line}: 4.1" in output
+    assert f"proposal.md:{third_line}: 4.3" in output
+    assert ": 4.2 " not in output
+    assert "CHAPTER_FOUR" not in output
+
+
+def test_chapter_five_reports_all_invalid_subsections(tmp_path, capsys):
+    second = CHAPTER_FIVE_SECTION.replace("### 5.0", "### 5.1", 1).replace(
+        "Algorithm A0:",
+        "Algorithm A1:",
+        1,
+    )
+    second += "\n\n" + COMPLEXITY_TABLE.replace("A0", "A1")
+    third = CHAPTER_FIVE_SECTION.replace("### 5.0", "### 5.2", 1).replace(
+        "Algorithm A0:",
+        "Algorithm A2:",
+        1,
+    )
+    third += "\n\n" + COMPLEXITY_TABLE.replace("A0", "A2").replace(
+        "$O(1)$",
+        "$O(y)$",
+        1,
+    )
+    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(y)$", 1)
+    chapter += "\n\n" + second + "\n\n" + third
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter)
+    first_line = document.splitlines().index("### 5.0 返回输入 ReturnInput") + 1
+    third_line = document.splitlines().index("### 5.2 返回输入 ReturnInput") + 1
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert "SECTION" in output
+    assert f"proposal.md:{first_line}: 5.0" in output
+    assert f"proposal.md:{third_line}: 5.2" in output
+    assert ": 5.1 " not in output
+    assert "CHAPTER_FIVE" not in output
+
+
+def test_chapter_five_rejects_text_after_complexity_table(tmp_path, capsys):
+    chapter = CHAPTER_FIVE + "\n\n任意推导文字。"
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "SECTION" in output
+    assert ": 5.0 " in output

@@ -328,15 +328,6 @@ def parse_complexity_table(
     return position if row_count else None
 
 
-def valid_derivation_notes(lines: list[str]) -> bool:
-    for line in lines:
-        if not line.strip():
-            continue
-        if HEADING.match(line) or FENCE.match(line) or table_cells(line) is not None:
-            return False
-    return True
-
-
 def valid_algorithm_section(
     segment: str,
     heading: str,
@@ -413,21 +404,30 @@ def valid_algorithm_section(
         if table_end is None:
             return False
         position = skip_blank_lines(lines, table_end)
-        return valid_derivation_notes(lines[position:])
+        return skip_blank_lines(lines, position) == len(lines)
     return position == len(lines)
 
 
-def valid_naive_details(text: str, chapter: Section, next_chapter_line: int) -> bool:
+def naive_detail_issues(
+    text: str,
+    chapter: Section,
+    next_chapter_line: int,
+) -> list[tuple[Section, str]]:
     lines = text.splitlines(keepends=True)
     children = chapter.children
+    issues = []
     first_child_line = children[0].line if children else next_chapter_line
     prefix = lines[chapter.line - 1:first_child_line - 1]
     if any(line.strip() for line in prefix[1:]):
-        return False
+        issues.append((chapter, "content outside subsections"))
+    if not children:
+        issues.append((chapter, "missing subsections"))
+        return issues
     for expected, child in enumerate(children, start=1):
         title_pattern = rf"4\.{expected}(?:\s|$)"
         if child.level != 3 or re.match(title_pattern, child.title) is None:
-            return False
+            issues.append((chapter, f"expected subsection 4.{expected}"))
+            continue
         end = children[expected].line if expected < len(children) else next_chapter_line
         segment = "".join(lines[child.line - 1:end - 1])
         if not valid_algorithm_section(
@@ -435,8 +435,8 @@ def valid_naive_details(text: str, chapter: Section, next_chapter_line: int) -> 
             f"### {child.title}",
             f"P{expected}",
         ):
-            return False
-    return True
+            issues.append((child, "invalid content blocks or pseudocode line count"))
+    return issues
 
 
 def valid_call_topology(segment: str) -> bool:
@@ -456,22 +456,24 @@ def valid_call_topology(segment: str) -> bool:
     return skip_blank_lines(lines, position) == len(lines)
 
 
-def valid_engineering_chapter(
+def engineering_issues(
     text: str,
     chapter: Section,
     next_chapter_line: int,
-) -> bool:
+) -> list[tuple[Section, str]]:
     lines = text.splitlines(keepends=True)
     children = chapter.children
+    issues = []
     if not children:
-        return False
+        return [(chapter, "missing subsections")]
     prefix = "".join(lines[chapter.line - 1:children[0].line - 1])
     if not valid_call_topology(prefix):
-        return False
+        issues.append((chapter, "invalid call topology"))
     for expected, child in enumerate(children):
         title_pattern = rf"5\.{expected}(?:\s|$)"
         if child.level != 3 or re.match(title_pattern, child.title) is None:
-            return False
+            issues.append((chapter, f"expected subsection 5.{expected}"))
+            continue
         end = children[expected + 1].line if expected + 1 < len(children) else next_chapter_line
         segment = "".join(lines[child.line - 1:end - 1])
         if not valid_algorithm_section(
@@ -482,8 +484,20 @@ def valid_engineering_chapter(
             allow_sequence=True,
             require_complexity=True,
         ):
-            return False
-    return True
+            issues.append((child, "invalid algorithm section or complexity table"))
+    return issues
+
+
+def report_section_issues(
+    path: Path,
+    chapter_code: str,
+    issues: list[tuple[Section, str]],
+) -> None:
+    for section, message in issues:
+        if section.level == 2:
+            print(f"{chapter_code} {path}: {message}")
+        else:
+            print(f"SECTION {path}:{section.line}: {section.title}: {message}")
 
 
 def valid_final_table(segment: str) -> bool:
@@ -555,13 +569,15 @@ def check_file(path: Path) -> int:
             status = 1
     has_chapter_four = len(ordered) > 4 and ordered[3].title == REQUIRED_CHAPTERS[3]
     if len(segments) == 8 and has_chapter_four:
-        if not valid_naive_details(text, ordered[3], ordered[4].line):
-            print(f"CHAPTER_FOUR {path}: invalid subsections or algorithm blocks")
+        issues = naive_detail_issues(text, ordered[3], ordered[4].line)
+        report_section_issues(path, "CHAPTER_FOUR", issues)
+        if issues:
             status = 1
     has_chapter_five = len(ordered) > 5 and ordered[4].title == REQUIRED_CHAPTERS[4]
     if len(segments) == 8 and has_chapter_five:
-        if not valid_engineering_chapter(text, ordered[4], ordered[5].line):
-            print(f"CHAPTER_FIVE {path}: invalid algorithms or complexity tables")
+        issues = engineering_issues(text, ordered[4], ordered[5].line)
+        report_section_issues(path, "CHAPTER_FIVE", issues)
+        if issues:
             status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
