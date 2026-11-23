@@ -18,23 +18,23 @@ Algorithm A0: Run
 
 **输入变量表**
 
-| 变量 | 符号 | 语义 |
-|---|---|---|
-| 输入值 | x | 给定 |
-| 配置 | cfg | 给定 |
+| 变量 | 符号 | GPU张量形状 | 语义 |
+|---|---|---|---|
+| 输入值 | x | | 给定 |
+| 配置 | cfg | | 给定 |
 
 **输出变量表**
 
-| 变量 | 符号 | 语义 |
-|---|---|---|
-| 长度 | length | 计算结果 |
-| 有效性 | valid | 判定结果 |
+| 变量 | 符号 | GPU张量形状 | 语义 |
+|---|---|---|---|
+| 长度 | length | | 计算结果 |
+| 有效性 | valid | | 判定结果 |
 
 **中间变量表**
 
-| 变量 | 符号 | 语义 |
-|---|---|---|
-| 临时量 | t | 不参与映射 |
+| 变量 | 符号 | GPU张量形状 | 语义 |
+|---|---|---|---|
+| 临时量 | t | | 不参与映射 |
 
 ```text
 Algorithm A0: Run(x, cfg)
@@ -44,16 +44,16 @@ Algorithm A0: Run(x, cfg)
 
 **输入变量表**
 
-| 变量 | 符号 | 语义说明 |
-|---|---|---|
-| 缓冲区 | out | 输入 |
-| 新值 | x | 输入 |
+| 变量 | 符号 | GPU张量形状 | 语义 |
+|---|---|---|---|
+| 缓冲区 | out | | 输入 |
+| 新值 | x | | 输入 |
 
 **输出变量表**
 
-| 变量 | 符号 | 语义说明 |
-|---|---|---|
-| 更新后缓冲区 | out | 写回 |
+| 变量 | 符号 | GPU张量形状 | 语义 |
+|---|---|---|---|
+| 更新后缓冲区 | out | | 写回 |
 
 #### 5.2.1 Setup（A2.1）
 
@@ -63,9 +63,9 @@ Algorithm A0: Run(x, cfg)
 
 **输出变量表**
 
-| 变量 | 符号 | 语义说明 |
-|---|---|---|
-| 就绪 | ready | 运行状态 |
+| 变量 | 符号 | GPU张量形状 | 语义 |
+|---|---|---|---|
+| 就绪 | ready | | 运行状态 |
 
 ## 6. 正确性
 ### 6.0 Run（A0）
@@ -236,7 +236,7 @@ def test_cli_rejects_incomplete_or_conflicting_map(files, original, replacement,
 
 
 def test_cli_rejects_proposal_with_added_input(files):
-    replace(files["proposal"], "| 配置 | cfg | 给定 |", "| 配置 | cfg | 给定 |\n| 新输入 | g | 给定 |")
+    replace(files["proposal"], "| 配置 | cfg | | 给定 |", "| 配置 | cfg | | 给定 |\n| 新输入 | g | | 给定 |")
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "A0 缺少输入映射：新输入" in result.stdout
@@ -268,7 +268,8 @@ def test_cli_detects_python_source_drift(files, original, replacement, diagnosti
 
 
 def test_cli_accepts_no_input_and_no_output_with_an_empty_mapping_table(files):
-    replace(files["proposal"], "| 变量 | 符号 | 语义说明 |\n|---|---|---|\n| 就绪 | ready | 运行状态 |", "无")
+    table = "| 变量 | 符号 | GPU张量形状 | 语义 |\n|---|---|---|---|\n| 就绪 | ready | | 运行状态 |"
+    replace(files["proposal"], table, "无")
     replace(files["map"], "| 输出 | 就绪 | ready |", "")
     replace(files["source"], 'result = {"ready": True}\n    return result', "pass")
     result = run_map(files)
@@ -389,11 +390,18 @@ def test_cli_continues_past_missing_section_unresolved_function_and_bad_row(file
 
 
 def test_cli_continues_after_malformed_proposal_variable_row(files):
-    replace(files["proposal"], "| 输入值 | x | 给定 |", "| 输入值 | x |")
+    replace(files["proposal"], "| 输入值 | x | | 给定 |", "| 输入值 | x |")
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
-    assert result.stdout == "方案 A0 输入变量表 变量 '输入值' 所在行应有三列\n"
+    assert result.stdout == "方案 A0 输入变量表 变量 '输入值' 所在行应有四列\n"
     assert result.stderr == ""
+
+
+def test_cli_rejects_three_column_proposal_inputs(files):
+    replace(files["proposal"], "| 变量 | 符号 | GPU张量形状 | 语义 |", "| 变量 | 符号 | 语义 |")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "方案 A0 输入变量表 表头应为" in result.stdout
 
 
 def test_cli_expanding_a_declared_input_reports_other_fields(files):

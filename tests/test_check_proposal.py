@@ -1,3 +1,5 @@
+import pytest
+
 from scripts.check_proposal import check_file
 
 
@@ -17,7 +19,8 @@ MIDDLE_CHAPTERS = (
     "## 6. 正确性",
 )
 CORE_IDEA = "朴素主流程。\n朴素子流程。\n\n工程困难。\n\n工程主流程。\n工程子流程。"
-VARIABLE_TABLE = "|变量|符号|语义|\n|---|---|---|\n|输入|$x$|给定输入|"
+NAIVE_VARIABLE_TABLE = "|变量|符号|语义|\n|---|---|---|\n|输入|$x$|给定输入|"
+VARIABLE_TABLE = "|变量|符号|GPU张量形状|语义|\n|---|---|---|---|\n|输入|$x$||给定输入|"
 PSEUDOCODE = """```text
 Algorithm P0: ReturnInput(x)
 输入: 输入x
@@ -35,15 +38,15 @@ CHAPTER_THREE = f"""返回输入。
 
 **输入变量表**
 
-{VARIABLE_TABLE}
+{NAIVE_VARIABLE_TABLE}
 
 **输出变量表**
 
-{VARIABLE_TABLE}
+{NAIVE_VARIABLE_TABLE}
 
 **中间变量表**
 
-{VARIABLE_TABLE}
+{NAIVE_VARIABLE_TABLE}
 
 {PSEUDOCODE}"""
 CHAPTER_FOUR = "### 4.1 返回输入 ReturnInput\n\n" + CHAPTER_THREE.replace(
@@ -59,7 +62,7 @@ CHAPTER_FIVE_SECTION = CHAPTER_FOUR.replace(
     "### 4.1",
     "### 5.0",
     1,
-).replace("Algorithm P1:", "Algorithm A0:", 1)
+).replace("Algorithm P1:", "Algorithm A0:", 1).replace(NAIVE_VARIABLE_TABLE, VARIABLE_TABLE)
 CHAPTER_FIVE = """**调用拓扑**：
 
 ```text
@@ -154,9 +157,13 @@ def run_chapter_five_check(chapter_five, tmp_path, capsys):
 
 
 def run_chapter_six_check(chapter_six, tmp_path, capsys):
+    chapter_five = CHAPTER_FIVE
+    if "6.05 资源峰值。CUDA" in chapter_six:
+        chapter_five = chapter_five.replace("$x$||", "$x$|$(n,)$|")
     document = proposal(
         SOLVER_TITLE,
         SOLVER_REFERENCES,
+        chapter_five=chapter_five,
         chapter_six=chapter_six,
     )
     return run_check(document, tmp_path, capsys)
@@ -287,7 +294,7 @@ def test_chapter_three_rejects_heading_as_introduction(tmp_path, capsys):
 
 
 def test_chapter_three_requires_variable_tables(tmp_path, capsys):
-    chapter = CHAPTER_THREE.replace(VARIABLE_TABLE, "输入为x。", 1)
+    chapter = CHAPTER_THREE.replace(NAIVE_VARIABLE_TABLE, "输入为x。", 1)
     status, output = run_chapter_three_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "CHAPTER_THREE" in output
@@ -295,7 +302,7 @@ def test_chapter_three_requires_variable_tables(tmp_path, capsys):
 
 def test_chapter_three_requires_all_variable_tables(tmp_path, capsys):
     chapter = CHAPTER_THREE.replace(
-        f"**输出变量表**\n\n{VARIABLE_TABLE}\n\n",
+        f"**输出变量表**\n\n{NAIVE_VARIABLE_TABLE}\n\n",
         "",
         1,
     )
@@ -320,6 +327,19 @@ def test_chapter_three_requires_exact_variable_columns(tmp_path, capsys):
     status, output = run_chapter_three_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "CHAPTER_THREE" in output
+
+
+@pytest.mark.parametrize("title", ["输入变量表", "输出变量表", "中间变量表"])
+@pytest.mark.parametrize("chapter", ["chapter_three", "chapter_four", "chapter_five"])
+def test_variable_table_schema_is_fixed_by_chapter(title, chapter, tmp_path, capsys):
+    sections = {"chapter_three": CHAPTER_THREE, "chapter_four": CHAPTER_FOUR, "chapter_five": CHAPTER_FIVE}
+    correct, wrong = (VARIABLE_TABLE, NAIVE_VARIABLE_TABLE) if chapter == "chapter_five" else (
+        NAIVE_VARIABLE_TABLE, VARIABLE_TABLE,
+    )
+    sections[chapter] = sections[chapter].replace(f"**{title}**\n\n{correct}", f"**{title}**\n\n{wrong}", 1)
+    status, output = run_check(proposal(SOLVER_TITLE, SOLVER_REFERENCES, **sections), tmp_path, capsys)
+    assert status == 1
+    assert "VARIABLE_HEADER" in output
 
 
 def test_chapter_three_requires_specified_column_names(tmp_path, capsys):
@@ -671,7 +691,7 @@ def test_chapter_five_requires_every_variable_symbol_in_pseudocode(
     assert status == 1
     assert output.count("PSEUDOCODE_SYMBOL") == 3
     for symbol in symbols:
-        row = f"|输入|${symbol}$|给定输入|"
+        row = f"|输入|${symbol}$||给定输入|"
         source_line = document.splitlines().index(row) + 1
         assert f"proposal.md:{source_line}: 5.0" in output
         assert f"not used in pseudocode: {symbol}" in output
@@ -680,7 +700,7 @@ def test_chapter_five_requires_every_variable_symbol_in_pseudocode(
 def test_chapter_five_accepts_multiple_symbols_from_one_table_row(
         tmp_path, capsys,
 ):
-    input_table = VARIABLE_TABLE + "\n|路径参数|$k_{e,j},k_j$|两个符号|"
+    input_table = VARIABLE_TABLE + "\n|路径参数|$k_{e,j},k_j$||两个符号|"
     chapter = CHAPTER_FIVE.replace(
         f"**输入变量表**\n\n{VARIABLE_TABLE}",
         f"**输入变量表**\n\n{input_table}",
@@ -723,9 +743,9 @@ def test_chapter_five_accepts_equivalent_unicode_symbol_forms(
             1,
         )
     chapter = chapter.replace(
-        "|输入|$\\eta$|给定输入|",
-        "|输入|$\\eta$|给定输入|\n|输出|$g1\\_pass$|给定输入|\n"
-        "|曲线|$\\{\\widetilde C_k\\}$|给定输入|",
+        "|输入|$\\eta$||给定输入|",
+        "|输入|$\\eta$||给定输入|\n|输出|$g1\\_pass$||给定输入|\n"
+        "|曲线|$\\{\\widetilde C_k\\}$||给定输入|",
         1,
     )
     chapter = chapter.replace(
@@ -943,8 +963,8 @@ def test_chapter_six_requires_input_and_output_lines(tmp_path, capsys):
 
 
 def test_chapter_six_requires_one_variable_per_line(tmp_path, capsys):
-    input_table = VARIABLE_TABLE + "\n|第二输入|$y$|第二输入|"
-    output_table = VARIABLE_TABLE + "\n|第二输出|$y$|第二输出|"
+    input_table = VARIABLE_TABLE + "\n|第二输入|$y$||第二输入|"
+    output_table = VARIABLE_TABLE + "\n|第二输出|$y$||第二输出|"
     chapter_five = CHAPTER_FIVE.replace(
         f"**输入变量表**\n\n{VARIABLE_TABLE}",
         f"**输入变量表**\n\n{input_table}",
@@ -974,13 +994,15 @@ def cuda_resource_chapter():
         "6.05 资源峰值。N/A——纯CPU算法。",
         """6.05 资源峰值。CUDA输入与临时量可同时存活。
 
-6.051 输入$x$在调用期间存活，临时量为$8x$字节。
+6.051 输入在调用期间存活，每元素八字节。
+`Bytes = 8*prod(shape(x))`
 
-6.052 对拍件：按同一输入独立复算字节数。
+6.052 对拍件按相同形状复算字节数。
+`Peak = Bytes`
 
 | 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |
 |---|---|---|---|
-| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |
+| 返回输入（A0-L1） | $x$ | `Bytes` | `Peak` |
 
 - **金1**
   - **杀伤**：漏算最小输入。
@@ -1014,11 +1036,54 @@ def test_chapter_six_accepts_cuda_resource_sequence(tmp_path, capsys):
     assert output.startswith("OK ")
 
 
-def test_resource_proof_allows_continuation_after_display_math(tmp_path, capsys):
+def gpu_proposal():
+    table = "|变量|符号|GPU张量形状|语义|\n|---|---|---|---|\n|输入|$x$|$()$|含$n$个元素|"
+    gpu = CHAPTER_FIVE.replace(VARIABLE_TABLE, table)
+    return proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=gpu, chapter_six=cuda_resource_chapter())
+
+
+def test_shape_formulas_use_prior_proofs_and_scalar_shape(tmp_path, capsys):
+    status, output = run_check(gpu_proposal(), tmp_path, capsys)
+    assert status == 0, output
+
+
+def test_gpu_scalar_requires_resource_proof_even_on_its_own(tmp_path, capsys):
+    chapter_five = CHAPTER_FIVE.replace("$x$||", "$x$|()|", 1)
+    status, output = run_check(proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter_five), tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_NA" in output
+
+
+@pytest.mark.parametrize(("before", "after", "issue"), [
+    ("$()$", "$(n)$", "GPU_SHAPE"),
+    ("$()$", "$(n,,m)$", "GPU_SHAPE"),
+    ("$()$", "", "RESOURCE_PROOF"),
+    ("8*prod(shape(x))", "8*prod(shape(y))", "RESOURCE_PROOF"),
+    ("8*prod(shape(x))", "8*x", "RESOURCE_PROOF"),
+    ("8*prod(shape(x))", "8*n", "RESOURCE_PROOF"),
+    ("8*prod(shape(x))", "8*Peak", "RESOURCE_PROOF"),
+    ("8*prod(shape(x))", "8*Bytes", "RESOURCE_PROOF"),
+    ("`Peak = Bytes`", "`Bytes = 2*Bytes`", "RESOURCE_PROOF"),
+    ("`Peak = Bytes`", "`Peak = Bytes`\n`Next = Peak`", "RESOURCE_PROOF"),
+    ("`Peak = Bytes`", "`Peak = Bytes`\n$x=8$", "RESOURCE_PROOF"),
+    ("`Peak = Bytes`", "`Peak = other(Bytes)`", "RESOURCE_PROOF"),
+    ("| `Bytes` | `Peak` |", "| `Bytes` | `n` |", "RESOURCE_SYMBOL"),
+    ("| `Bytes` | `Peak` |", "| `Bytes` | `prod` |", "RESOURCE_SYMBOL"),
+    ("| `Bytes` | `Peak` |", "| `Bytes` | `8` |", "RESOURCE_LITERAL"),
+    ("| $x$ | `Bytes`", "| $other$ | `Bytes`", "LIVE_FIELD"),
+    ("| $x$ | `Bytes`", "| $x=n$ | `Bytes`", "LIVE_FIELD"),
+])
+def test_shape_formulas_reject_invalid_sources(before, after, issue, tmp_path, capsys):
+    status, output = run_check(gpu_proposal().replace(before, after), tmp_path, capsys)
+    assert status == 1
+    assert issue in output
+
+
+def test_resource_proof_allows_continuation_after_a_formula(tmp_path, capsys):
     marker = "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |"
     chapter = cuda_resource_chapter().replace(
         marker,
-        "6.053 公式证明。\n\n$$\nx=1\n$$\n公式后的续写。\n\n" + marker,
+        "6.053 公式证明。\n`Again = Peak`\n公式后的续写。\n\n" + marker,
         1,
     )
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1052,8 +1117,8 @@ def test_resource_peak_header_is_exact(tmp_path, capsys):
 
 def test_resource_live_fields_must_be_declared(tmp_path, capsys):
     chapter = cuda_resource_chapter().replace(
-        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
-        "| 返回输入（A0-L1） | $y$ | $8x$ | $8x$ |",
+        "| 返回输入（A0-L1） | $x$ | `Bytes` | `Peak` |",
+        "| 返回输入（A0-L1） | $y$ | `Bytes` | `Peak` |",
         1,
     )
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1063,8 +1128,8 @@ def test_resource_live_fields_must_be_declared(tmp_path, capsys):
 
 def test_resource_formulas_must_use_declared_variables(tmp_path, capsys):
     chapter = cuda_resource_chapter().replace(
-        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
-        "| 返回输入（A0-L1） | $x$ | $8y$ | $8x$ |",
+        "| 返回输入（A0-L1） | $x$ | `Bytes` | `Peak` |",
+        "| 返回输入（A0-L1） | $x$ | `y` | `Peak` |",
         1,
     )
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1074,8 +1139,8 @@ def test_resource_formulas_must_use_declared_variables(tmp_path, capsys):
 
 def test_resource_extra_overhead_rejects_literal_byte_count(tmp_path, capsys):
     chapter = cuda_resource_chapter().replace(
-        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
-        "| 返回输入（A0-L1） | $x$ | $8$ | $8x$ |",
+        "| 返回输入（A0-L1） | $x$ | `Bytes` | `Peak` |",
+        "| 返回输入（A0-L1） | $x$ | `8` | `Peak` |",
         1,
     )
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1085,8 +1150,8 @@ def test_resource_extra_overhead_rejects_literal_byte_count(tmp_path, capsys):
 
 def test_resource_line_peak_rejects_literal_byte_count(tmp_path, capsys):
     chapter = cuda_resource_chapter().replace(
-        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
-        "| 返回输入（A0-L1） | $x$ | $8x$ | $16$ |",
+        "| 返回输入（A0-L1） | $x$ | `Bytes` | `Peak` |",
+        "| 返回输入（A0-L1） | $x$ | `Bytes` | `16` |",
         1,
     )
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1094,23 +1159,18 @@ def test_resource_line_peak_rejects_literal_byte_count(tmp_path, capsys):
     assert "RESOURCE_LITERAL" in output
 
 
-def test_resource_formulas_accept_scale_symbols_from_semantics(tmp_path, capsys):
-    input_table = VARIABLE_TABLE.replace("给定输入", "含$n$个元素", 1)
-    chapter_five = CHAPTER_FIVE.replace(
-        f"**输入变量表**\n\n{VARIABLE_TABLE}",
-        f"**输入变量表**\n\n{input_table}",
-        1,
-    )
-    chapter_six = cuda_resource_chapter().replace("$8x$", "$8n$")
-    document = proposal(
-        SOLVER_TITLE,
-        SOLVER_REFERENCES,
-        chapter_five=chapter_five,
-        chapter_six=chapter_six,
-    )
+@pytest.mark.parametrize(("title", "references"), [
+    (SOLVER_TITLE, SOLVER_REFERENCES),
+    (VERIFIER_TITLE, VERIFIER_REFERENCES),
+])
+def test_old_schema_cannot_select_old_resource_rules(title, references, tmp_path, capsys):
+    three_columns = "|变量|符号|语义|\n|---|---|---|\n|输入|$x$|含$n$个元素|"
+    chapter = cuda_resource_chapter().replace("`Bytes` | `Peak`", "$8n$ | $8n$")
+    document = proposal(title, references, chapter_six=chapter).replace(VARIABLE_TABLE, three_columns)
     status, output = run_check(document, tmp_path, capsys)
-    assert status == 0
-    assert output.startswith("OK ")
+    assert status == 1
+    assert "VARIABLE_HEADER" in output
+    assert "RESOURCE_SYMBOL" in output
 
 
 def test_resource_touchstones_follow_required_order(tmp_path, capsys):

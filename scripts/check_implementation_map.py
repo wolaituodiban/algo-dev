@@ -11,17 +11,20 @@ import sys
 import tokenize
 
 if __package__:
-    from .check_proposal import FENCE, IDENTIFIER, Section, chapters, relative_path, split_sections, table_cells
+    from .check_proposal import (
+        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, Section, chapters, relative_path, split_sections, table_cells,
+    )
     from .implementation_inventory import python_inventory
 else:
-    from check_proposal import FENCE, IDENTIFIER, Section, chapters, relative_path, split_sections, table_cells
+    from check_proposal import (
+        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, Section, chapters, relative_path, split_sections, table_cells,
+    )
     from implementation_inventory import python_inventory
 
 
 DIRECTIONS = ("输入", "输出")
 ALGORITHM_NUMBER = r"\d+(?:\.\d+)*"
 MAP_HEADER = ["方向", "方案变量", "代码变量"]
-VARIABLE_HEADERS = (["变量", "符号", "语义"], ["变量", "符号", "语义说明"])
 NO_VARIABLES = {"无", "（无）", "—", "-"}
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 SCOPE_NODES = (*FUNCTION_NODES, ast.ClassDef, ast.Lambda)
@@ -39,8 +42,8 @@ def unquote(value: str) -> str:
     return value
 
 
-def is_separator(cells: list[str] | None) -> bool:
-    return cells is not None and len(cells) == 3 and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
+def is_separator(cells: list[str] | None, width: int = 3) -> bool:
+    return cells is not None and len(cells) == width and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
 
 
 def outside_fences(lines: list[str]) -> list[str]:
@@ -85,27 +88,27 @@ def proposal_variables(lines: list[str], algorithm: str, direction: str, problem
     if content and content[0].strip() in NO_VARIABLES:
         return []
     header = table_cells(content[0]) if content else None
-    if header not in VARIABLE_HEADERS:
-        problems.append(f"{context} 表头应为 {' | '.join(VARIABLE_HEADERS[0])}")
-    if not header:
+    if header != GPU_VARIABLE_HEADER:
+        problems.append(f"{context} 表头应为 {' | '.join(GPU_VARIABLE_HEADER)}")
         return []
     separator = table_cells(content[1]) if len(content) > 1 else None
-    data_start = 2 if is_separator(separator) else 1
+    width = len(header)
+    data_start = 2 if is_separator(separator, width) else 1
     if data_start != 2:
-        problems.append(f"{context} 缺少有效的三列表格分隔行")
+        problems.append(f"{context} 缺少有效的四列表格分隔行")
     rows = []
     for line in content[data_start:]:
         cells = table_cells(line)
         if not cells:
             break
         rows.append(cells)
-    if len(rows) == 1 and len(rows[0]) == 3 and unquote(rows[0][0]) in NO_VARIABLES:
+    if len(rows) == 1 and len(rows[0]) == width and unquote(rows[0][0]) in NO_VARIABLES:
         return []
     names = []
     for cells in rows:
         name = unquote(cells[0])
-        if len(cells) != 3:
-            problems.append(f"{context} 变量 {name!r} 所在行应有三列")
+        if len(cells) != width:
+            problems.append(f"{context} 变量 {name!r} 所在行应有四列")
         if not name or name in NO_VARIABLES:
             problems.append(f"{context} 有无效的变量名 {name!r}")
             continue

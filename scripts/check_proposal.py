@@ -1,6 +1,8 @@
 """Parse a proposal into a section tree and report all structural issues in one pass."""
 
 import argparse
+import ast
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
@@ -62,6 +64,8 @@ PSEUDOCODE_LATEX_SYMBOLS = {
     "omega": "ω",
 }
 COMPLEXITY_HEADER = ["操作（来源行）", "单次/单位成本", "频次阶", "小计", "span"]
+VARIABLE_HEADER = ["变量", "符号", "语义"]
+GPU_VARIABLE_HEADER = ["变量", "符号", "GPU张量形状", "语义"]
 RESOURCE_HEADER = ["操作（来源行）", "存活字段列表", "额外开销", "行内峰值"]
 COMPUTE_HEADER = ["操作（来源行）", "详细计算", "汇总"]
 INTEGER_TRIPLE = re.compile(r"^\(\d+,\d+,\d+\)$")
@@ -309,12 +313,38 @@ def valid_frequency_cell(cell: str, symbols: set[str]) -> bool:
     return frequency_cell_problem(cell, symbols) is None
 
 
+def valid_gpu_shape(cell: str) -> bool:
+    if not cell:
+        return True
+    value = cell.removeprefix("$").removesuffix("$") if cell.startswith("$") and cell.endswith("$") else cell
+    if not value.startswith("(") or not value.endswith(")") or "$" in value:
+        return False
+    body = value[1:-1].strip()
+    if not body:
+        return True
+    closing = {"(": ")", "[": "]", "{": "}"}
+    stack = []
+    start = 0
+    for index, char in enumerate(body):
+        if char in closing:
+            stack.append(closing[char])
+        elif char in ")]}":
+            if not stack or stack.pop() != char:
+                return False
+        elif char == "," and not stack:
+            if not body[start:index].strip():
+                return False
+            start = index + 1
+    return not stack and start > 0
+
+
 def parse_variable_table(
     lines: list[str],
     position: int,
     symbols: set[str] | None,
     section: Section,
     line_offset: int,
+    expected_header: list[str],
     declarations: list[tuple[int, str]] | None = None,
 ) -> tuple[int | None, list[Issue]]:
     issues = []
@@ -324,11 +354,11 @@ def parse_variable_table(
         return None, [issue]
     header = table_cells(lines[position])
     separator = table_cells(lines[position + 1])
-    if header != ["变量", "符号", "语义"]:
-        issue = Issue("VARIABLE_HEADER", line_offset + position, "expected 变量|符号|语义", section)
+    if header != expected_header:
+        issue = Issue("VARIABLE_HEADER", line_offset + position, "expected " + "|".join(expected_header), section)
         return None, [issue]
-    if separator is None or len(separator) != 3:
-        issue = Issue("VARIABLE_SEPARATOR", line_offset + position + 1, "expected three columns", section)
+    if separator is None or len(separator) != len(header):
+        issue = Issue("VARIABLE_SEPARATOR", line_offset + position + 1, "column count differs from header", section)
         return None, [issue]
     if any(re.fullmatch(r":?-{3,}:?", cell) is None for cell in separator):
         issue = Issue("VARIABLE_SEPARATOR", line_offset + position + 1, "invalid separator", section)
@@ -339,20 +369,22 @@ def parse_variable_table(
         cells = table_cells(lines[position])
         if cells is None:
             break
-        if len(cells) != 3:
+        if len(cells) != len(header):
             issues.append(Issue(
                 "VARIABLE_ROW",
                 line_offset + position,
-                "expected three cells",
+                "column count differs from header",
                 section,
             ))
             position += 1
             continue
+        if header == GPU_VARIABLE_HEADER and not valid_gpu_shape(cells[2]):
+            issues.append(Issue("GPU_SHAPE", line_offset + position, "expected a shape tuple or blank cell", section))
         if declarations is not None:
             declarations.append((line_offset + position, cells[1]))
         if symbols is not None:
             symbols.update(math_identifiers(cells[1]))
-            for expression in MATH_SPAN.findall(cells[2]):
+            for expression in MATH_SPAN.findall(cells[-1]):
                 symbols.update(math_identifiers(expression))
         row_count += 1
         position += 1
@@ -532,6 +564,7 @@ def algorithm_section_issues(
             table_symbols,
             section,
             line_offset,
+            GPU_VARIABLE_HEADER if algorithm.startswith("A") else VARIABLE_HEADER,
             declarations if require_pseudocode_symbols else None,
         )
         issues.extend(table_issues)
@@ -770,57 +803,38 @@ def pseudocode_symbol_issues(
     return issues
 
 
-def variable_table_symbols(lines: list[str], title: str) -> list[str]:
+def variable_rows(lines: list[str], title: str, expected_header: list[str]) -> Iterator[list[str]]:
     try:
         position = lines.index(f"**{title}**")
     except ValueError:
-        return []
+        return
     position = skip_blank_lines(lines, position + 1)
     if position + 1 >= len(lines):
-        return []
+        return
+    header = table_cells(lines[position])
+    if header != expected_header:
+        return
     position += 2
-    symbols = []
     while position < len(lines):
         cells = table_cells(lines[position])
         if cells is None:
             break
-        if len(cells) == 3:
-            symbols.append(canonical_variable(cells[1]))
+        if len(cells) == len(header):
+            yield cells
         position += 1
-    return symbols
 
 
-def algorithm_field_identifiers(lines: list[str]) -> set[str]:
-    identifiers = set()
+def variable_table_symbols(lines: list[str], title: str, header: list[str]) -> list[str]:
+    return [canonical_variable(cells[1]) for cells in variable_rows(lines, title, header)]
+
+
+def gpu_shape_fields(lines: list[str]) -> set[str]:
+    fields = set()
     for title in ("输入变量表", "输出变量表", "中间变量表"):
-        for symbol in variable_table_symbols(lines, title):
-            identifiers.update(math_identifiers(symbol))
-    return identifiers
-
-
-def variable_table_scale_identifiers(lines: list[str], title: str) -> set[str]:
-    identifiers = set()
-    try:
-        position = lines.index(f"**{title}**")
-    except ValueError:
-        return identifiers
-    position = skip_blank_lines(lines, position + 1) + 2
-    while position < len(lines):
-        cells = table_cells(lines[position])
-        if cells is None:
-            break
-        if len(cells) == 3:
-            for expression in MATH_SPAN.findall(cells[2]):
-                identifiers.update(math_identifiers(expression))
-        position += 1
-    return identifiers
-
-
-def algorithm_variable_identifiers(lines: list[str]) -> set[str]:
-    identifiers = algorithm_field_identifiers(lines)
-    for title in ("输入变量表", "输出变量表", "中间变量表"):
-        identifiers.update(variable_table_scale_identifiers(lines, title))
-    return identifiers
+        for cells in variable_rows(lines, title, GPU_VARIABLE_HEADER):
+            if cells[2] and valid_gpu_shape(cells[2]):
+                fields.add(normalize_pseudocode_text(canonical_variable(cells[1])).replace(" ", ""))
+    return fields
 
 
 def algorithm_io_maps(
@@ -832,14 +846,13 @@ def algorithm_io_maps(
     main_lines = lines[naive_main.line - 1:naive_details.line - 1]
     maps = {
         "P0": {
-            "input": variable_table_symbols(main_lines, "输入变量表"),
-            "output": variable_table_symbols(main_lines, "输出变量表"),
-            "fields": algorithm_field_identifiers(main_lines),
-            "variables": algorithm_variable_identifiers(main_lines),
+            "input": variable_table_symbols(main_lines, "输入变量表", VARIABLE_HEADER),
+            "output": variable_table_symbols(main_lines, "输出变量表", VARIABLE_HEADER),
         }
     }
     chapter_spans = [("P", naive_details), ("A", engineering)]
     for prefix, chapter in chapter_spans:
+        header = GPU_VARIABLE_HEADER if prefix == "A" else VARIABLE_HEADER
         for expected, section in enumerate(chapter.children):
             end = (
                 chapter.children[expected + 1].line
@@ -849,10 +862,9 @@ def algorithm_io_maps(
             section_lines = lines[section.line - 1:end - 1]
             number = expected if prefix == "A" else expected + 1
             maps[f"{prefix}{number}"] = {
-                "input": variable_table_symbols(section_lines, "输入变量表"),
-                "output": variable_table_symbols(section_lines, "输出变量表"),
-                "fields": algorithm_field_identifiers(section_lines),
-                "variables": algorithm_variable_identifiers(section_lines),
+                "input": variable_table_symbols(section_lines, "输入变量表", header),
+                "output": variable_table_symbols(section_lines, "输出变量表", header),
+                "shapes": gpu_shape_fields(section_lines),
             }
     return maps
 
@@ -982,23 +994,125 @@ def touchstone_issues(
     return position, issues
 
 
-def resource_formula_problem(cell: str, variables: set[str]) -> str | None:
+SHAPE_READERS = {"shape", "shapes"}
+FORMULA_OPERATIONS = {
+    "abs", "min", "max", "sum", "prod", "len", "ceil", "floor", "sqrt",
+    "map", "zip", "tuple", "sorted", "filter", "filterfalse", "reduce", "accumulate", "bisect_left",
+}
+EXPRESSION_NODES = (
+    ast.Expression, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp, ast.Load, ast.Slice,
+    ast.Subscript, ast.Tuple, ast.List, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+    ast.USub, ast.UAdd, ast.And, ast.Or, ast.Not, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+)
+
+
+def shape_expression_problem(
+    expression: str, shapes: set[str], formulas: dict[str, int | None], parameters: set[str],
+) -> str | None:
+    if "#" in expression:
+        return "expected a single arithmetic expression"
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except (SyntaxError, ValueError):
+        return "expected a single arithmetic expression"
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name) or node.keywords:
+                return "expected a named formula or a standard operation"
+            name = node.func.id
+            if name in SHAPE_READERS:
+                if len(node.args) != 1 or ast.unparse(node.args[0]).replace(" ", "") not in shapes:
+                    return "shape operand must have a declared GPU tensor shape"
+                continue
+            if name not in FORMULA_OPERATIONS and (name not in formulas or formulas[name] != len(node.args)):
+                return f"unknown formula or incorrect number of arguments: {name}"
+            for index, arg in enumerate(node.args):
+                callback = (index == 0 and name in ("map", "filter", "filterfalse", "reduce")) or (
+                    index == 1 and name == "accumulate"
+                )
+                if callback and isinstance(arg, ast.Name) and (
+                    arg.id in FORMULA_OPERATIONS or formulas.get(arg.id) is not None
+                ):
+                    continue
+                if callback:
+                    return "expected an earlier formula function or standard operation"
+                pending.append(arg)
+            continue
+        if isinstance(node, ast.Name):
+            if node.id not in parameters and (node.id not in formulas or formulas[node.id] is not None):
+                return f"undeclared resource operand: {node.id}"
+        elif isinstance(node, ast.Constant):
+            if type(node.value) not in (int, float):
+                return "expected a numeric constant"
+        elif not isinstance(node, EXPRESSION_NODES):
+            return f"unsupported resource operation: {type(node).__name__}"
+        pending.extend(ast.iter_child_nodes(node))
+    return None
+
+
+def resource_proof_formulas(
+    lines: list[str], start: int, end: int, section: Section, shapes: set[str],
+) -> tuple[dict[str, int | None], list[Issue]]:
+    formulas = {}
+    issues = []
+    seen = set()
+    prefix = lines[start].split()[0]
+    has_formula = False
+    for pos in range(start, end):
+        line = lines[pos].strip()
+        heading = re.match(r"^(6\.\d+)\s", line)
+        problem = None
+        if heading:
+            number = heading[1]
+            if not number.startswith(prefix) or number in seen:
+                problem = "expected a unique proposition number in this resource proof"
+            seen.add(number)
+            has_formula = False
+        if "`" in line:
+            match = re.fullmatch(r"`(\w+)(?:\(([^()]*)\))?\s*=\s*(.+)`", line)
+            if not match or has_formula:
+                problem = "expected one formula definition per numbered proposition"
+            else:
+                name, args, expression = match.groups()
+                params = [p.strip() for p in args.split(",")] if args else []
+                reserved = shapes | formulas.keys() | FORMULA_OPERATIONS | SHAPE_READERS
+                if not name.isidentifier() or name in reserved:
+                    problem = f"invalid or duplicate resource formula: {name}"
+                elif len(set(params)) != len(params) or any(not p.isidentifier() or p in reserved for p in params):
+                    problem = "invalid or shadowed formula parameter"
+                else:
+                    problem = shape_expression_problem(expression, shapes, formulas, set(params))
+                if not problem:
+                    formulas[name] = len(params) if args is not None else None
+            has_formula = True
+        elif any(mark in line for mark in ("$", "=", "＝", r"\(", r"\[")):
+            problem = "resource equations must use the single formula definition of the proposition"
+        if problem:
+            issues.append(Issue("RESOURCE_PROOF", section.line + pos, problem, section))
+    return formulas, issues
+
+
+def resource_formula_problem(
+    cell: str, shapes: set[str], formulas: dict[str, int | None],
+) -> str | None:
     if cell == "0":
         return None
-    match = re.fullmatch(r"\$([^$]+)\$", cell)
+    match = re.fullmatch(r"`([^`]+)`", cell)
     if match is None:
-        return "expected 0 or one $...$ formula"
+        return "expected a GPU shape expression or a reference to an earlier proof formula"
     if match.group(1).strip().isdecimal():
         return "literal byte count"
-    return math_expression_problem(match.group(1), variables)
+    return shape_expression_problem(match[1], shapes, formulas, set())
 
 
 def parse_resource_peak_table(
     lines: list[str],
     start: int,
     section: Section,
-    fields: set[str],
-    variables: set[str],
+    shapes: set[str],
+    formulas: dict[str, int | None],
 ) -> tuple[int, list[Issue]]:
     issues = []
     line_offset = section.line
@@ -1031,16 +1145,15 @@ def parse_resource_peak_table(
         live = cells[1]
         if live != "无":
             match = re.fullmatch(r"\$([^$]+)\$", live)
-            unknown = set() if match else {live}
-            if match:
-                unknown = math_identifiers(match.group(1)) - fields
-            if unknown:
+            names = "|".join(re.escape(name) for name in shapes)
+            listed = normalize_pseudocode_text(match[1]).replace(" ", "") if match else ""
+            if not names or not re.fullmatch(rf"(?:{names})(?:,(?:{names}))*", listed):
                 issues.append(Issue(
                     "LIVE_FIELD", line_offset + position,
-                    "undeclared live fields: " + ", ".join(sorted(unknown)), section,
+                    f"expected live GPU tensor fields: {live}", section,
                 ))
         for column in (2, 3):
-            problem = resource_formula_problem(cells[column], variables)
+            problem = resource_formula_problem(cells[column], shapes, formulas)
             if problem:
                 code = "RESOURCE_LITERAL" if problem == "literal byte count" else "RESOURCE_SYMBOL"
                 issues.append(Issue(
@@ -1231,7 +1344,10 @@ def resource_issues(
     algorithm: str,
 ) -> list[Issue]:
     issues = []
-    if "N/A" in lines[start]:
+    shapes = io_maps[algorithm]["shapes"]
+    if re.search(r"资源峰值。\s*N/A", lines[start]):
+        if shapes:
+            issues.append(Issue("RESOURCE_NA", section.line + start, "GPU tensor fields require a resource proof", section))
         issues.extend(proof_paragraph_issues(lines, start + 1, len(lines), section))
         for position in range(start + 1, len(lines)):
             stripped = lines[position].strip()
@@ -1255,11 +1371,11 @@ def resource_issues(
             "missing resource peak table after the proof", section,
         )]
     issues.extend(proof_paragraph_issues(lines, start + 1, position, section))
-    fields = io_maps[algorithm]["fields"]
-    variables = io_maps[algorithm]["variables"]
+    formulas, formula_issues = resource_proof_formulas(lines, start, position, section, shapes)
+    issues.extend(formula_issues)
     while position < len(lines):
         position, table_issues = parse_resource_peak_table(
-            lines, position, section, fields, variables,
+            lines, position, section, shapes, formulas,
         )
         issues.extend(table_issues)
         for kind in ("minimum", "target", "compute"):
