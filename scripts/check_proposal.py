@@ -1034,6 +1034,7 @@ def resource_name(node: ast.AST) -> str | None:
 
 def shape_expression_problem(
     expression: str, shapes: set[str], formulas: dict[str, int | None], parameters: set[str],
+    used_shapes: set[str],
 ) -> str | None:
     if "#" in expression:
         return "expected a single arithmetic expression"
@@ -1041,6 +1042,7 @@ def shape_expression_problem(
         tree = ast.parse(expression, mode="eval")
     except (SyntaxError, ValueError):
         return "expected a single arithmetic expression"
+    reads = set()
     pending = [tree]
     while pending:
         node = pending.pop()
@@ -1049,8 +1051,10 @@ def shape_expression_problem(
             if name is None or node.keywords:
                 return "expected a named formula or a standard operation"
             if name in SHAPE_READERS:
-                if len(node.args) != 1 or ast.unparse(node.args[0]).replace(" ", "") not in shapes:
+                operand = ast.unparse(node.args[0]).replace(" ", "") if len(node.args) == 1 else None
+                if operand not in shapes:
                     return "shape operand must have a declared GPU tensor shape"
+                reads.add(operand)
                 continue
             if name not in FORMULA_OPERATIONS and (name not in formulas or formulas[name] != len(node.args)):
                 return f"unknown formula or incorrect number of arguments: {name}"
@@ -1076,12 +1080,13 @@ def shape_expression_problem(
         elif not isinstance(node, EXPRESSION_NODES):
             return f"unsupported resource operation: {type(node).__name__}"
         pending.extend(ast.iter_child_nodes(node))
+    used_shapes.update(reads)
     return None
 
 
 def resource_proof_formulas(
     lines: list[str], start: int, end: int, section: Section, shapes: set[str],
-    imports: dict[str, int | None],
+    imports: dict[str, int | None], used_shapes: set[str],
 ) -> tuple[dict[str, int | None], list[Issue]]:
     formulas = imports.copy()
     issues = []
@@ -1111,7 +1116,7 @@ def resource_proof_formulas(
                 elif len(set(params)) != len(params) or any(not p.isidentifier() or p in reserved for p in params):
                     problem = "invalid or shadowed formula parameter"
                 else:
-                    problem = shape_expression_problem(expression, shapes, formulas, set(params))
+                    problem = shape_expression_problem(expression, shapes, formulas, set(params), used_shapes)
                 if not problem:
                     formulas[name] = len(params) if args is not None else None
             has_formula = True
@@ -1123,7 +1128,7 @@ def resource_proof_formulas(
 
 
 def resource_formula_problem(
-    cell: str, shapes: set[str], formulas: dict[str, int | None],
+    cell: str, shapes: set[str], formulas: dict[str, int | None], used_shapes: set[str],
 ) -> str | None:
     if cell == "0":
         return None
@@ -1132,7 +1137,7 @@ def resource_formula_problem(
         return "expected a GPU shape expression or a reference to an earlier proof formula"
     if match.group(1).strip().isdecimal():
         return "literal byte count"
-    return shape_expression_problem(match[1], shapes, formulas, set())
+    return shape_expression_problem(match[1], shapes, formulas, set(), used_shapes)
 
 
 def parse_resource_peak_table(
@@ -1141,6 +1146,7 @@ def parse_resource_peak_table(
     section: Section,
     shapes: set[str],
     formulas: dict[str, int | None],
+    used_shapes: set[str],
 ) -> tuple[int, list[Issue]]:
     issues = []
     line_offset = section.line
@@ -1181,7 +1187,7 @@ def parse_resource_peak_table(
                     f"expected live GPU tensor fields: {live}", section,
                 ))
         for column in (2, 3):
-            problem = resource_formula_problem(cells[column], shapes, formulas)
+            problem = resource_formula_problem(cells[column], shapes, formulas, used_shapes)
             if problem:
                 code = "RESOURCE_LITERAL" if problem == "literal byte count" else "RESOURCE_SYMBOL"
                 issues.append(Issue(
@@ -1385,7 +1391,7 @@ def child_resource_formulas(
     pending = deque(proofs)
     while pending:
         child = pending.popleft()
-        formulas, _ = resource_proof_formulas(*proofs[child], io_maps[child]["shapes"], imports[child])
+        formulas, _ = resource_proof_formulas(*proofs[child], io_maps[child]["shapes"], imports[child], set())
         for parent in callers[child]:
             additions = {f"{child}.{key}": value for key, value in formulas.items()
                          if "." not in key and f"{child}.{key}" not in imports[parent]}
@@ -1432,13 +1438,19 @@ def resource_issues(
             "missing resource peak table after the proof", section,
         )]
     issues.extend(proof_paragraph_issues(lines, start + 1, position, section))
-    formulas, formula_issues = resource_proof_formulas(lines, start, position, section, shapes, imports)
+    used_shapes = set()
+    formulas, formula_issues = resource_proof_formulas(lines, start, position, section, shapes, imports, used_shapes)
     issues.extend(formula_issues)
     while position < len(lines):
         position, table_issues = parse_resource_peak_table(
-            lines, position, section, shapes, formulas,
+            lines, position, section, shapes, formulas, used_shapes,
         )
         issues.extend(table_issues)
+        for name in sorted(shapes - used_shapes):
+            issues.append(Issue(
+                "UNUSED_GPU_SHAPE", section.line + start,
+                f"{algorithm}: GPU tensor shape not read in the resource proof or peak table: {name}", section,
+            ))
         for kind in ("minimum", "target", "compute"):
             position = skip_blank_lines(lines, position)
             if position >= len(lines) or re.fullmatch(

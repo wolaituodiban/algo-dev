@@ -1103,6 +1103,58 @@ def test_shape_formulas_use_prior_proofs_and_scalar_shape(tmp_path, capsys):
     assert status == 0, output
 
 
+@pytest.mark.parametrize("title", ["输入变量表", "输出变量表", "中间变量表"])
+def test_unused_gpu_shape_in_each_variable_table(title, tmp_path, capsys):
+    table = f"**{title}**\n\n{VARIABLE_TABLE}"
+    chapter = CHAPTER_FIVE.replace(table, table.replace("$x$||", "$x$|()|"))
+    proof = cuda_resource_chapter().replace("8*prod(shape(x))", "8")
+    proof = proof.replace("每元素八字节。", "每元素八字节，元素个数见 shape(x)。")
+    proof = proof.replace("一次双精度、两次单精度、三次整数操作", "对 shape(x) 中的元素计数")
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=proof)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert len(output.splitlines()) == 1 and "UNUSED_GPU_SHAPE" in output and output.rstrip().endswith(": x")
+
+
+@pytest.mark.parametrize(("extra", "peak"), [
+    ("8*prod(shape(x))", "Peak"),
+    ("Bytes", "8*sum(map(prod,shapes(x)))"),
+])
+def test_gpu_shape_can_be_read_in_either_peak_table_byte_column(extra, peak, tmp_path, capsys):
+    document = gpu_proposal().replace("8*prod(shape(x))", "8")
+    document = document.replace("| `Bytes` | `Peak` |", f"| `{extra}` | `{peak}` |", 1)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0, output
+
+
+def test_unused_gpu_shapes_are_checked_per_symbol(tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$||", "$x$|(n,)|")
+    chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table)
+    middle = f"**中间变量表**\n\n{table}"
+    chapter = chapter.replace(middle, middle + "\n|视图|$xx$|(n,)|共享存储|")
+    chapter = chapter.replace("1  return x", "1  xx ← x\n2  return xx")
+    proof = cuda_resource_chapter().replace("| $x$ | `Bytes`", "| $x,xx$ | `Bytes`")
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=proof)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert len(output.splitlines()) == 1 and "UNUSED_GPU_SHAPE" in output and output.rstrip().endswith(": xx")
+
+
+def test_invalid_expression_does_not_cover_a_shape(tmp_path, capsys):
+    document = gpu_proposal().replace("8*prod(shape(x))", "missing+prod(shape(x))")
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and "RESOURCE_PROOF" in output and "UNUSED_GPU_SHAPE" in output
+
+
+def test_child_shape_read_is_scoped_to_the_child(tmp_path, capsys):
+    document = called_resource_proposal().replace("8*prod(shape(x))", "8", 1)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and output.count("UNUSED_GPU_SHAPE") == 1 and "UNUSED_GPU_SHAPE: A0:" in output
+    document = document.replace("A1.Twice(A1.Bytes)", "A1.Twice(prod(shape(x)))", 1)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0, output
+
+
 def test_gpu_scalar_requires_resource_proof_even_on_its_own(tmp_path, capsys):
     chapter_five = CHAPTER_FIVE.replace("$x$||", "$x$|()|", 1)
     status, output = run_check(proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter_five), tmp_path, capsys)
