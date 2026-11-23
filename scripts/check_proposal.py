@@ -1172,6 +1172,57 @@ def resource_touchstone_issues(
     return position, issues
 
 
+CHAPTER_SIX_FORBIDDEN = re.compile(
+    r"^(?:[-+*]\s|\d+[.)]\s|\*\*|```|~~~|#{1,6}\s|>|!\[)",
+)
+
+
+def proof_paragraph_issues(
+    lines: list[str],
+    start: int,
+    end: int,
+    section: Section,
+) -> list[Issue]:
+    issues = []
+    paragraph_start = False
+    in_math = False
+    seen_proof = True
+    for position in range(start, end):
+        stripped = lines[position].strip()
+        if not stripped:
+            paragraph_start = True
+            continue
+        if in_math:
+            if stripped == "$$":
+                in_math = False
+                paragraph_start = False
+            continue
+        if stripped == "$$":
+            if not seen_proof:
+                issues.append(Issue(
+                    "CHAPTER_SIX_CONTENT", section.line + position,
+                    "display math must follow a numbered proof", section,
+                ))
+            in_math = True
+            paragraph_start = False
+            continue
+        if paragraph_start:
+            if re.match(r"^6\.\d+", stripped):
+                seen_proof = True
+            else:
+                issues.append(Issue(
+                    "CHAPTER_SIX_CONTENT", section.line + position,
+                    "expected a numbered proof paragraph", section,
+                ))
+            paragraph_start = False
+        elif CHAPTER_SIX_FORBIDDEN.match(stripped):
+            issues.append(Issue(
+                "CHAPTER_SIX_CONTENT", section.line + position,
+                "only proof prose is allowed", section,
+            ))
+    return issues
+
+
 def resource_issues(
     lines: list[str],
     start: int,
@@ -1181,6 +1232,7 @@ def resource_issues(
 ) -> list[Issue]:
     issues = []
     if "N/A" in lines[start]:
+        issues.extend(proof_paragraph_issues(lines, start + 1, len(lines), section))
         for position in range(start + 1, len(lines)):
             stripped = lines[position].strip()
             if stripped.startswith("|") or re.match(r"\*\*金\d+", stripped):
@@ -1202,6 +1254,7 @@ def resource_issues(
             "RESOURCE_TABLE", section.line + start,
             "missing resource peak table after the proof", section,
         )]
+    issues.extend(proof_paragraph_issues(lines, start + 1, position, section))
     fields = io_maps[algorithm]["fields"]
     variables = io_maps[algorithm]["variables"]
     while position < len(lines):
@@ -1227,8 +1280,6 @@ def resource_issues(
         position, compute_issues = parse_compute_table(lines, position, section)
         issues.extend(compute_issues)
         position = skip_blank_lines(lines, position)
-        if position < len(lines) and table_cells(lines[position]) == RESOURCE_HEADER:
-            continue
         if position != len(lines):
             issues.append(Issue(
                 "RESOURCE_ORDER", section.line + position,
@@ -1301,6 +1352,14 @@ def correctness_issues(
                 in_proposition = False
                 position, touch_issues = touchstone_issues(section_lines, position, section, io_maps)
                 issues.extend(touch_issues)
+                continue
+            if CHAPTER_SIX_FORBIDDEN.match(stripped):
+                issues.append(Issue(
+                    "CHAPTER_SIX_CONTENT", section.line + position,
+                    "only proof prose is allowed", section,
+                ))
+                in_proposition = False
+                position += 1
                 continue
             if not in_proposition:
                 issues.append(Issue("CHAPTER_SIX_CONTENT", section.line + position, stripped, section))

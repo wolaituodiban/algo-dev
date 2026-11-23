@@ -977,6 +977,29 @@ def test_chapter_six_accepts_cuda_resource_sequence(tmp_path, capsys):
     assert output.startswith("OK ")
 
 
+def test_resource_proof_allows_continuation_after_display_math(tmp_path, capsys):
+    marker = "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |"
+    chapter = cuda_resource_chapter().replace(
+        marker,
+        "6.053 公式证明。\n\n$$\nx=1\n$$\n公式后的续写。\n\n" + marker,
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_resource_main_proposition_allows_continuation_line(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "6.05 资源峰值。CUDA输入与临时量可同时存活。",
+        "6.05 资源峰值。CUDA输入与临时量可同时存活。\n换行续写证明。",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
 def test_chapter_six_rejects_unstructured_resource_touchstones(tmp_path, capsys):
     chapter = CHAPTER_SIX + "\n\n**金2（T8）**　资源峰值\n\n```text\n任意内容\n```"
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1076,6 +1099,42 @@ def test_resource_peak_table_precedes_all_resource_touchstones(tmp_path, capsys)
     assert "RESOURCE_ORDER" in output
 
 
+def test_resource_proof_rejects_unnumbered_configuration_prose(tmp_path, capsys):
+    marker = "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |"
+    chapter = cuda_resource_chapter().replace(
+        marker,
+        "6.053 对拍件说明。\n\n任意构型说明。\n\n" + marker,
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
+def test_resource_proof_rejects_bold_lists_and_code_fences(tmp_path, capsys):
+    marker = "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |"
+    chapter = cuda_resource_chapter().replace(
+        marker,
+        "6.053 对拍件说明。\n\n**构型T8**\n\n- **曲线**。最小输入。\n\n"
+        "```text\n任意内容\n```\n\n" + marker,
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
+def test_chapter_six_rejects_list_inside_proof_paragraph(tmp_path, capsys):
+    chapter = CHAPTER_SIX.replace(
+        "6.01 健全性。返回输入。",
+        "6.01 健全性。返回输入。\n- 不应出现的列表",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
 def test_resource_expectation_is_numeric(tmp_path, capsys):
     chapter = cuda_resource_chapter().replace("**期望**：R=8字节", "**期望**：A0", 1)
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
@@ -1083,7 +1142,7 @@ def test_resource_expectation_is_numeric(tmp_path, capsys):
     assert "RESOURCE_EXPECTED" in output
 
 
-def test_resource_budget_branches_repeat_complete_sequence(tmp_path, capsys):
+def test_resource_rejects_additional_budget_branch(tmp_path, capsys):
     chapter = cuda_resource_chapter()
     marker = "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |"
     branch = chapter[chapter.index(marker):]
@@ -1093,8 +1152,8 @@ def test_resource_budget_branches_repeat_complete_sequence(tmp_path, capsys):
     status, output = run_chapter_six_check(
         chapter + "\n\n" + branch, tmp_path, capsys,
     )
-    assert status == 0
-    assert output.startswith("OK ")
+    assert status == 1
+    assert "RESOURCE_ORDER" in output
 
 
 def test_compute_table_header_is_exact(tmp_path, capsys):
