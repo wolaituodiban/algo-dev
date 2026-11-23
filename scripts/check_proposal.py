@@ -2,7 +2,7 @@
 
 import argparse
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
 
@@ -84,6 +84,44 @@ def valid_preamble(segment: str) -> bool:
     return len(lines) == 1 and re.match(r"^#(?!#)[ \t]+\S", lines[0]) is not None
 
 
+def proposal_kind(segment: str) -> str | None:
+    if not valid_preamble(segment):
+        return None
+    title = next(line for line in segment.splitlines() if line.strip())
+    verifier = "验证器" in title
+    solver = "求解器" in title
+    if verifier == solver:
+        return None
+    return "verifier" if verifier else "solver"
+
+
+def relative_path(value: str) -> bool:
+    if not value or value != value.strip() or "`" in value:
+        return False
+    if re.match(r"^\[[^]]*\]\(.+\)$", value):
+        return False
+    if re.match(r"^[A-Za-z]:", value):
+        return False
+    windows = PureWindowsPath(value)
+    return not PurePosixPath(value).is_absolute() and not windows.is_absolute() and not windows.root
+
+
+def valid_problem_references(segment: str, kind: str) -> bool:
+    lines = [line for line in segment.splitlines() if line.strip()]
+    if not lines or lines[0].strip() != f"## {REQUIRED_CHAPTERS[0]}":
+        return False
+    labels = ["问题形式化"]
+    if kind == "solver":
+        labels.extend(["验证器方案", "验证器实现"])
+    if len(lines) != len(labels) + 1:
+        return False
+    for line, label in zip(lines[1:], labels):
+        match = re.fullmatch(rf"《{re.escape(label)}》：(.+)", line)
+        if match is None or not relative_path(match.group(1)):
+            return False
+    return True
+
+
 def valid_final_table(segment: str) -> bool:
     lines = [line for line in segment.splitlines() if line.strip()]
     if len(lines) < 3 or lines[0].strip() != "## 7. 备选方案对比":
@@ -128,6 +166,15 @@ def check_file(path: Path) -> int:
     if not valid_preamble(segments[0]):
         print(f"PREAMBLE {path}: only the document title is allowed before chapter 1")
         status = 1
+    kind = proposal_kind(segments[0])
+    if valid_preamble(segments[0]) and kind is None:
+        print(f"TITLE {path}: title must contain exactly one of 验证器 or 求解器")
+        status = 1
+    has_chapter_one = ordered and ordered[0].title == REQUIRED_CHAPTERS[0]
+    if len(segments) == 8 and kind is not None and has_chapter_one:
+        if not valid_problem_references(segments[1], kind):
+            print(f"REFERENCES {path}: invalid chapter 1 reference lines")
+            status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
         status = 1
