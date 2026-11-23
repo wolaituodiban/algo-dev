@@ -719,3 +719,17 @@ def test_chapter_five_does_not_report_numeric_subscript_as_symbol(tmp_path, caps
     assert status == 1
     assert "non-input symbols: C_3\n" in output
     assert "3, C_3" not in output
+
+
+def test_chapter_five_rejects_content_between_title_and_table(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace(
+        "|操作（来源行）",
+        "**A0 逐操作复杂度表**\n\n说明文字。\n\n|操作（来源行）",
+        1,
+    )
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter)
+    source_line = document.splitlines().index("说明文字。") + 1
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert "COMPLEXITY_CONTENT" in output
+    assert f"proposal.md:{source_line}:" in output

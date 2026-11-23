@@ -359,20 +359,24 @@ def parse_complexity_table(
 ) -> tuple[int | None, list[Issue]]:
     issues = []
     position = skip_blank_lines(lines, position)
-    if position < len(lines) and re.match(
+    has_complexity_title = position < len(lines) and re.match(
         r"^\*\*A\d+ 逐操作复杂度表\*\*",
         lines[position].strip(),
-    ):
+    )
+    if has_complexity_title:
         position = skip_blank_lines(lines, position + 1)
     if position + 2 >= len(lines):
         issue = Issue("COMPLEXITY_TABLE", line_offset + position, "missing table", section)
         return None, [issue]
     header = table_cells(lines[position])
     if header != COMPLEXITY_HEADER:
+        has_intervening_content = has_complexity_title and header is None
+        code = "COMPLEXITY_CONTENT" if has_intervening_content else "COMPLEXITY_HEADER"
+        message = "content between complexity title and table" if has_intervening_content else "unexpected five-column header"
         issues.append(Issue(
-            "COMPLEXITY_HEADER",
+            code,
             line_offset + position,
-            "unexpected five-column header",
+            message,
             section,
         ))
         if header is None or len(header) != 5:
