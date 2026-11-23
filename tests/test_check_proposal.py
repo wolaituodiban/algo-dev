@@ -46,6 +46,11 @@ CHAPTER_THREE = f"""返回输入。
 {VARIABLE_TABLE}
 
 {PSEUDOCODE}"""
+CHAPTER_FOUR = "### 4.1 返回输入 ReturnInput\n\n" + CHAPTER_THREE.replace(
+    "Algorithm P0:",
+    "Algorithm P1:",
+    1,
+)
 
 
 def proposal(
@@ -55,6 +60,7 @@ def proposal(
     chapter_seven_extra="",
     core_idea=CORE_IDEA,
     chapter_three=CHAPTER_THREE,
+    chapter_four=CHAPTER_FOUR,
 ):
     lines = [title]
     if before_chapter:
@@ -66,6 +72,8 @@ def proposal(
             lines.extend([core_idea, ""])
         if chapter == "## 3. 朴素总体流程":
             lines.extend([chapter_three, ""])
+        if chapter == "## 4. 朴素分步展开":
+            lines.extend([chapter_four, ""])
     lines.extend([
         "## 7. 备选方案对比",
         "|方案|取舍|",
@@ -90,6 +98,15 @@ def run_chapter_three_check(chapter_three, tmp_path, capsys):
         SOLVER_TITLE,
         SOLVER_REFERENCES,
         chapter_three=chapter_three,
+    )
+    return run_check(document, tmp_path, capsys)
+
+
+def run_chapter_four_check(chapter_four, tmp_path, capsys):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_four=chapter_four,
     )
     return run_check(document, tmp_path, capsys)
 
@@ -299,3 +316,101 @@ def test_chapter_three_rejects_more_than_thirty_pseudocode_lines(
     status, output = run_chapter_three_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "CHAPTER_THREE" in output
+
+
+def test_chapter_four_accepts_multiple_subsections(tmp_path, capsys):
+    second = CHAPTER_FOUR.replace("### 4.1", "### 4.2", 1).replace(
+        "Algorithm P1:",
+        "Algorithm P2:",
+        1,
+    )
+    status, output = run_chapter_four_check(
+        CHAPTER_FOUR + "\n\n" + second,
+        tmp_path,
+        capsys,
+    )
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_four_accepts_optional_flowchart(tmp_path, capsys):
+    flowchart = FLOWCHART.replace("P0", "P1")
+    chapter = CHAPTER_FOUR.replace(
+        "```text",
+        f"{flowchart}\n\n```text",
+        1,
+    )
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
+
+
+def test_chapter_three_rejects_sequence_diagram(tmp_path, capsys):
+    sequence = FLOWCHART.replace("flowchart TD", "sequenceDiagram", 1)
+    chapter = CHAPTER_THREE.replace(
+        "```text",
+        f"{sequence}\n\n```text",
+        1,
+    )
+    status, output = run_chapter_three_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_THREE" in output
+
+
+def test_chapter_four_rejects_sequence_diagram(tmp_path, capsys):
+    sequence = FLOWCHART.replace("P0", "P1").replace(
+        "flowchart TD",
+        "sequenceDiagram",
+        1,
+    )
+    chapter = CHAPTER_FOUR.replace(
+        "```text",
+        f"{sequence}\n\n```text",
+        1,
+    )
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FOUR" in output
+
+
+def test_chapter_four_rejects_content_outside_subsections(tmp_path, capsys):
+    chapter = "章首说明。\n\n" + CHAPTER_FOUR
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FOUR" in output
+
+
+def test_chapter_four_requires_continuous_subsection_numbers(tmp_path, capsys):
+    chapter = CHAPTER_FOUR.replace("### 4.1", "### 4.2", 1)
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FOUR" in output
+
+
+def test_chapter_four_checks_subsection_contents(tmp_path, capsys):
+    chapter = CHAPTER_FOUR.replace(
+        "|变量|符号|语义|",
+        "|变量|符号|语义|备注|",
+        1,
+    )
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FOUR" in output
+
+
+def test_chapter_four_requires_matching_algorithm_number(tmp_path, capsys):
+    chapter = CHAPTER_FOUR.replace("Algorithm P1:", "Algorithm P0:", 1)
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FOUR" in output
+
+
+def test_chapter_four_rejects_more_than_thirty_pseudocode_lines(
+    tmp_path,
+    capsys,
+):
+    operations = "\n".join(f"{line}  x ← x" for line in range(1, 32))
+    chapter = CHAPTER_FOUR.replace("1  return x", operations, 1)
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_FOUR" in output

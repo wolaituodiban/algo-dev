@@ -204,9 +204,9 @@ def parse_code_fence(
     return lines[position + 1:end], end + 1
 
 
-def valid_naive_overview(segment: str) -> bool:
+def valid_algorithm_section(segment: str, heading: str, algorithm: str) -> bool:
     lines = segment.splitlines()
-    if not lines or lines[0].strip() != f"## {REQUIRED_CHAPTERS[2]}":
+    if not lines or lines[0].strip() != heading:
         return False
     position = skip_blank_lines(lines, 1)
     introduction_start = position
@@ -234,11 +234,14 @@ def valid_naive_overview(segment: str) -> bool:
             return False
         position = skip_blank_lines(lines, table_end)
     if position < len(lines) and re.fullmatch(
-        r"\*\*P0.+流程图.*\*\*",
+        rf"\*\*{algorithm}.+流程图.*\*\*",
         lines[position].strip(),
     ):
         flowchart = parse_code_fence(lines, position + 1, "mermaid")
         if flowchart is None:
+            return False
+        diagram = next((line.strip() for line in flowchart[0] if line.strip()), "")
+        if re.match(r"^flowchart(?:\s|$)", diagram) is None:
             return False
         position = skip_blank_lines(lines, flowchart[1])
     pseudocode = parse_code_fence(lines, position, "text")
@@ -247,10 +250,35 @@ def valid_naive_overview(segment: str) -> bool:
     body, position = pseudocode
     if skip_blank_lines(lines, position) != len(lines):
         return False
+    header = next((line.strip() for line in body if line.strip()), "")
+    if not header.startswith(f"Algorithm {algorithm}:"):
+        return False
     operation_count = sum(
         re.match(r"^\s*\d+[ \t]+", line) is not None for line in body
     )
     return 1 <= operation_count <= 30
+
+
+def valid_naive_details(text: str, chapter: Section, next_chapter_line: int) -> bool:
+    lines = text.splitlines(keepends=True)
+    children = chapter.children
+    first_child_line = children[0].line if children else next_chapter_line
+    prefix = lines[chapter.line - 1:first_child_line - 1]
+    if any(line.strip() for line in prefix[1:]):
+        return False
+    for expected, child in enumerate(children, start=1):
+        title_pattern = rf"4\.{expected}(?:\s|$)"
+        if child.level != 3 or re.match(title_pattern, child.title) is None:
+            return False
+        end = children[expected].line if expected < len(children) else next_chapter_line
+        segment = "".join(lines[child.line - 1:end - 1])
+        if not valid_algorithm_section(
+            segment,
+            f"### {child.title}",
+            f"P{expected}",
+        ):
+            return False
+    return True
 
 
 def valid_final_table(segment: str) -> bool:
@@ -311,9 +339,20 @@ def check_file(path: Path) -> int:
         print(f"CORE_IDEA {path}: chapter 2 must contain exactly three paragraphs")
         status = 1
     has_chapter_three = len(ordered) > 2 and ordered[2].title == REQUIRED_CHAPTERS[2]
-    if len(segments) == 8 and has_chapter_three and not valid_naive_overview(segments[3]):
-        print(f"CHAPTER_THREE {path}: invalid content blocks or pseudocode line count")
-        status = 1
+    if len(segments) == 8 and has_chapter_three:
+        valid = valid_algorithm_section(
+            segments[3],
+            f"## {REQUIRED_CHAPTERS[2]}",
+            "P0",
+        )
+        if not valid:
+            print(f"CHAPTER_THREE {path}: invalid content blocks or pseudocode line count")
+            status = 1
+    has_chapter_four = len(ordered) > 4 and ordered[3].title == REQUIRED_CHAPTERS[3]
+    if len(segments) == 8 and has_chapter_four:
+        if not valid_naive_details(text, ordered[3], ordered[4].line):
+            print(f"CHAPTER_FOUR {path}: invalid subsections or algorithm blocks")
+            status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
         status = 1
