@@ -95,7 +95,7 @@ def proposal_variables(lines: list[str], algorithm: str, direction: str, problem
     width = len(header)
     data_start = 2 if is_separator(separator, width) else 1
     if data_start != 2:
-        problems.append(f"{context} 缺少有效的四列表格分隔行")
+        problems.append(f"{context} 缺少有效的 {width} 列表格分隔行")
     rows = []
     for line in content[data_start:]:
         cells = table_cells(line)
@@ -108,7 +108,7 @@ def proposal_variables(lines: list[str], algorithm: str, direction: str, problem
     for cells in rows:
         name = unquote(cells[0])
         if len(cells) != width:
-            problems.append(f"{context} 变量 {name!r} 所在行应有四列")
+            problems.append(f"{context} 变量 {name!r} 所在行应有 {width} 列")
         if not name or name in NO_VARIABLES:
             problems.append(f"{context} 有无效的变量名 {name!r}")
             continue

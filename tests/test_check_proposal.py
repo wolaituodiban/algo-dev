@@ -20,7 +20,7 @@ MIDDLE_CHAPTERS = (
 )
 CORE_IDEA = "朴素主流程。\n朴素子流程。\n\n工程困难。\n\n工程主流程。\n工程子流程。"
 NAIVE_VARIABLE_TABLE = "|变量|符号|语义|\n|---|---|---|\n|输入|$x$|给定输入|"
-VARIABLE_TABLE = "|变量|符号|GPU张量形状|语义|\n|---|---|---|---|\n|输入|$x$||给定输入|"
+VARIABLE_TABLE = "|变量|符号|CPU对象属性|GPU张量形状|语义|\n|---|---|---|---|---|\n|输入|$x$|||给定输入|"
 PSEUDOCODE = """```text
 Algorithm P0: ReturnInput(x)
 输入: 输入x
@@ -159,7 +159,7 @@ def run_chapter_five_check(chapter_five, tmp_path, capsys):
 def run_chapter_six_check(chapter_six, tmp_path, capsys):
     chapter_five = CHAPTER_FIVE
     if "6.05 资源峰值。CUDA" in chapter_six:
-        chapter_five = chapter_five.replace("$x$||", "$x$|$(n,)$|")
+        chapter_five = chapter_five.replace("$x$|||", "$x$||$(n,)$|")
     document = proposal(
         SOLVER_TITLE,
         SOLVER_REFERENCES,
@@ -488,7 +488,8 @@ def test_chapter_four_rejects_more_than_thirty_pseudocode_lines(
 
 
 def test_chapter_five_accepts_registered_symbols_and_same_markers(tmp_path, capsys):
-    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(x)$").replace("同上", "同左")
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|取值：x||", 1)
+    chapter = chapter.replace("$O(1)$", "$O(x)$").replace("同上", "同左")
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 0
     assert output.startswith("OK ")
@@ -691,7 +692,7 @@ def test_chapter_five_requires_every_variable_symbol_in_pseudocode(
     assert status == 1
     assert output.count("PSEUDOCODE_SYMBOL") == 3
     for symbol in symbols:
-        row = f"|输入|${symbol}$||给定输入|"
+        row = f"|输入|${symbol}$|||给定输入|"
         source_line = document.splitlines().index(row) + 1
         assert f"proposal.md:{source_line}: 5.0" in output
         assert f"not used in pseudocode: {symbol}" in output
@@ -700,7 +701,7 @@ def test_chapter_five_requires_every_variable_symbol_in_pseudocode(
 def test_chapter_five_accepts_multiple_symbols_from_one_table_row(
         tmp_path, capsys,
 ):
-    input_table = VARIABLE_TABLE + "\n|路径参数|$k_{e,j},k_j$||两个符号|"
+    input_table = VARIABLE_TABLE + "\n|路径参数|$k_{e,j},k_j$|||两个符号|"
     chapter = CHAPTER_FIVE.replace(
         f"**输入变量表**\n\n{VARIABLE_TABLE}",
         f"**输入变量表**\n\n{input_table}",
@@ -743,9 +744,9 @@ def test_chapter_five_accepts_equivalent_unicode_symbol_forms(
             1,
         )
     chapter = chapter.replace(
-        "|输入|$\\eta$||给定输入|",
-        "|输入|$\\eta$||给定输入|\n|输出|$g1\\_pass$||给定输入|\n"
-        "|曲线|$\\{\\widetilde C_k\\}$||给定输入|",
+        "|输入|$\\eta$|||给定输入|",
+        "|输入|$\\eta$|||给定输入|\n|输出|$g1\\_pass$|||给定输入|\n"
+        "|曲线|$\\{\\widetilde C_k\\}$|||给定输入|",
         1,
     )
     chapter = chapter.replace(
@@ -804,7 +805,7 @@ def test_chapter_five_rejects_intermediate_symbol_in_frequency(tmp_path, capsys)
     assert "SECTION" in output
 
 
-def test_chapter_five_accepts_symbol_from_input_semantics(tmp_path, capsys):
+def test_chapter_five_rejects_scale_from_input_semantics(tmp_path, capsys):
     input_table = VARIABLE_TABLE.replace("给定输入", "含$n$个元素")
     chapter = CHAPTER_FIVE.replace(
         f"**输入变量表**\n\n{VARIABLE_TABLE}",
@@ -813,8 +814,141 @@ def test_chapter_five_accepts_symbol_from_input_semantics(tmp_path, capsys):
     )
     chapter = chapter.replace("$O(1)$", "$O(n)$", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
-    assert status == 0
-    assert output.startswith("OK ")
+    assert status == 1
+    assert "SEMANTIC_SCALE" in output and "COST_CELL" in output
+
+
+def test_all_complexity_columns_use_input_attributes_and_gpu_dimensions(tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$|||", r"$x$|面数：$N_{face}$；边数：m|$(k,3)$|")
+    chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table, 1)
+    chapter = chapter.replace("$O(1)$", "$O(N_face+k+m)$").replace("每任务1次", "至多 2*m 次")
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=cuda_resource_chapter())
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0, output
+
+
+@pytest.mark.parametrize("expression", ["x", "label", "note", "N", "face"])
+def test_complexity_cannot_borrow_names_or_split_a_subscript(expression, tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$|||给定输入", r"$x$|label：$N_{face}$||与 $note$ 同向")
+    chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table, 1).replace("O(1)", f"O({expression})")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1 and f"non-input symbols: {expression}" in output
+
+
+def test_frequency_checks_unmarked_symbols_throughout_prose(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("每任务1次", "每条路径重复 ghost 层（A0-L1）")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1 and "FREQUENCY_CELL: non-input symbols: ghost" in output
+
+
+def test_bare_cpu_expression_and_marked_attribute_in_text(tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$|||", r"$x$|节点上界：a + b；边数：至多 $\ell$ 条||")
+    chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table, 1).replace("O(1)", r"O(a+b+\ell)")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0, output
+
+
+@pytest.mark.parametrize("title", ["输出变量表", "中间变量表"])
+@pytest.mark.parametrize(("cpu", "gpu"), [("数量：m", ""), ("", "(m,)")])
+def test_noninput_sizes_do_not_authorize_complexity(title, cpu, gpu, tmp_path, capsys):
+    local = VARIABLE_TABLE.replace("$x$|||", f"$x$|{cpu}|{gpu}|")
+    chapter = CHAPTER_FIVE.replace(f"**{title}**\n\n{VARIABLE_TABLE}", f"**{title}**\n\n{local}")
+    chapter = chapter.replace("O(1)", "O(m)").replace("每任务1次", "至多 m 次")
+    proof = cuda_resource_chapter() if gpu else CHAPTER_SIX
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=proof)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and all(code in output for code in ("COST_CELL", "FREQUENCY_CELL", "BOUND_CELL"))
+
+
+@pytest.mark.parametrize("properties", ["面数", "：n", "面数：", "面数：n；无键值对", "面数：n 边数：m"])
+def test_cpu_attributes_require_complete_pairs(properties, tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$|||", f"$x$|{properties}||")
+    status, output = run_chapter_five_check(CHAPTER_FIVE.replace(VARIABLE_TABLE, table, 1), tmp_path, capsys)
+    assert status == 1 and "CPU_ATTRIBUTE" in output
+
+
+@pytest.mark.parametrize("title", ["输入变量表", "输出变量表", "中间变量表"])
+def test_semantic_scale_declarations_are_rejected_even_if_unused(title, tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("给定输入", "规模：$n$ 个面")
+    chapter = CHAPTER_FIVE.replace(f"**{title}**\n\n{VARIABLE_TABLE}", f"**{title}**\n\n{table}")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1 and "SEMANTIC_SCALE" in output
+
+
+def test_cpu_properties_do_not_declare_gpu_storage(tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$|||", "$x$|面数：n；内核：几何内核||")
+    chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table, 1).replace("O(1)", "O(n)")
+    chapter = chapter.replace("每任务1次", "`内核：几何内核` 时每任务1次")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0, output
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=cuda_resource_chapter())
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and "RESOURCE_PROOF" in output
+
+
+@pytest.mark.parametrize(("column", "value"), [
+    (1, "$O(n)$"), (2, "至多 $n$ 次"), (3, "平均：未建立；最坏：$O(n)$"),
+    (4, "平均：$O(n)$；最坏：$O(n)$"),
+])
+def test_each_complexity_column_can_use_a_cpu_attribute(column, value, tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|面数：n||", 1)
+    row = COMPLEXITY_TABLE.splitlines()[2]
+    cells = row.strip("|").split("|")
+    cells[column] = value
+    status, output = run_chapter_five_check(chapter.replace(row, "|" + "|".join(cells) + "|"), tmp_path, capsys)
+    assert status == 0, output
+
+
+def test_unused_attribute_reports_the_declaration_and_missing_symbols(tmp_path, capsys):
+    table = VARIABLE_TABLE.replace("$x$|||", "$x$|面数：n；节点上界：n+m||")
+    chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table, 1).replace("O(1)", "O(n)")
+    chapter = chapter.replace("返回输入（A0-L1）", "返回输入 m（A0-L1）")
+    chapter = chapter.replace("1  return x", "1  m ← 1；return x")
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter)
+    line = document.splitlines().index(table.splitlines()[-1]) + 1
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and len(output.splitlines()) == 1
+    assert f"proposal.md:{line}:" in output and "UNUSED_CPU_ATTRIBUTE: $x$ 节点上界：n+m:" in output
+    assert output.rstrip().endswith(": m")
+
+
+@pytest.mark.parametrize("cell", ["$O(n+ghost)$", "平均：$O(n)$；最坏：$O(ghost)$"])
+def test_invalid_complexity_cell_does_not_cover_attribute(cell, tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|面数：n||", 1)
+    row = COMPLEXITY_TABLE.splitlines()[2].split("|")
+    row[4 if cell.startswith("平均") else 2] = cell
+    chapter = chapter.replace(COMPLEXITY_TABLE.splitlines()[2], "|".join(row))
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1 and "UNUSED_CPU_ATTRIBUTE" in output
+
+
+@pytest.mark.parametrize("pair", ["维数：1", "内核：几何内核", "格式：CSR"])
+def test_fixed_attribute_requires_a_matching_reference(pair, tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$x$|||", f"$x$|{pair}||", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1 and "UNUSED_CPU_ATTRIBUTE" in output
+    for frequency in (f"`{pair}`", "`其他：1` 时执行1次"):
+        status, output = run_chapter_five_check(chapter.replace("每任务1次", frequency), tmp_path, capsys)
+        assert status == 1 and "UNUSED_CPU_ATTRIBUTE" in output and "FREQUENCY_CELL" in output
+    status, output = run_chapter_five_check(chapter.replace("每任务1次", f"`{pair}` 时执行1次"), tmp_path, capsys)
+    assert status == 0, output
+
+
+def test_child_complexity_and_resource_proof_do_not_cover_parent_attribute(tmp_path, capsys):
+    document = called_resource_proposal()
+    start = document.index("### 5.1 ")
+    parent = document[:start].replace("$x$||$()$|", "$x$|面数：x|$()$|", 1)
+    child = document[start:].replace("$x$||$()$|", "$x$|面数：x|$()$|", 1).replace("$O(1)$", "$O(x)$", 1)
+    document = parent + child
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and len(output.splitlines()) == 1
+    assert "5.0" in output and "UNUSED_CPU_ATTRIBUTE" in output
+
+
+def test_chapter_five_rejects_previous_four_column_schema(tmp_path, capsys):
+    old = "|变量|符号|GPU张量形状|语义|\n|---|---|---|---|\n|输入|$x$||给定输入|"
+    status, output = run_chapter_five_check(CHAPTER_FIVE.replace(VARIABLE_TABLE, old, 1), tmp_path, capsys)
+    assert status == 1 and "VARIABLE_HEADER" in output
 
 
 def test_chapter_five_reports_each_complexity_cell_error(tmp_path, capsys):
@@ -849,14 +983,16 @@ def test_chapter_five_reports_pseudocode_and_complexity_errors(tmp_path, capsys)
 
 
 def test_chapter_five_accepts_unicode_delimiters_around_input(tmp_path, capsys):
-    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(∣x∣)$", 1)
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|取值：x||", 1)
+    chapter = chapter.replace("$O(1)$", "$O(∣x∣)$", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 0
     assert output.startswith("OK ")
 
 
 def test_chapter_five_accepts_standard_math_commands(tmp_path, capsys):
-    chapter = CHAPTER_FIVE.replace("$O(1)$", "$O(\\lvert x\\rvert+\\deg(x))$", 1)
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|取值：x||", 1)
+    chapter = chapter.replace("$O(1)$", "$O(\\lvert x\\rvert+\\deg(x))$", 1)
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 0
     assert output.startswith("OK ")
@@ -963,8 +1099,8 @@ def test_chapter_six_requires_input_and_output_lines(tmp_path, capsys):
 
 
 def test_chapter_six_requires_one_variable_per_line(tmp_path, capsys):
-    input_table = VARIABLE_TABLE + "\n|第二输入|$y$||第二输入|"
-    output_table = VARIABLE_TABLE + "\n|第二输出|$y$||第二输出|"
+    input_table = VARIABLE_TABLE + "\n|第二输入|$y$|||第二输入|"
+    output_table = VARIABLE_TABLE + "\n|第二输出|$y$|||第二输出|"
     chapter_five = CHAPTER_FIVE.replace(
         f"**输入变量表**\n\n{VARIABLE_TABLE}",
         f"**输入变量表**\n\n{input_table}",
@@ -1037,7 +1173,7 @@ def test_chapter_six_accepts_cuda_resource_sequence(tmp_path, capsys):
 
 
 def gpu_proposal():
-    table = "|变量|符号|GPU张量形状|语义|\n|---|---|---|---|\n|输入|$x$|$()$|含$n$个元素|"
+    table = VARIABLE_TABLE.replace("$x$|||", "$x$||$()$|")
     gpu = CHAPTER_FIVE.replace(VARIABLE_TABLE, table)
     return proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=gpu, chapter_six=cuda_resource_chapter())
 
@@ -1106,7 +1242,7 @@ def test_shape_formulas_use_prior_proofs_and_scalar_shape(tmp_path, capsys):
 @pytest.mark.parametrize("title", ["输入变量表", "输出变量表", "中间变量表"])
 def test_unused_gpu_shape_in_each_variable_table(title, tmp_path, capsys):
     table = f"**{title}**\n\n{VARIABLE_TABLE}"
-    chapter = CHAPTER_FIVE.replace(table, table.replace("$x$||", "$x$|()|"))
+    chapter = CHAPTER_FIVE.replace(table, table.replace("$x$|||", "$x$||()|"))
     proof = cuda_resource_chapter().replace("8*prod(shape(x))", "8")
     proof = proof.replace("每元素八字节。", "每元素八字节，元素个数见 shape(x)。")
     proof = proof.replace("一次双精度、两次单精度、三次整数操作", "对 shape(x) 中的元素计数")
@@ -1128,10 +1264,10 @@ def test_gpu_shape_can_be_read_in_either_peak_table_byte_column(extra, peak, tmp
 
 
 def test_unused_gpu_shapes_are_checked_per_symbol(tmp_path, capsys):
-    table = VARIABLE_TABLE.replace("$x$||", "$x$|(n,)|")
+    table = VARIABLE_TABLE.replace("$x$|||", "$x$||(n,)|")
     chapter = CHAPTER_FIVE.replace(VARIABLE_TABLE, table)
     middle = f"**中间变量表**\n\n{table}"
-    chapter = chapter.replace(middle, middle + "\n|视图|$xx$|(n,)|共享存储|")
+    chapter = chapter.replace(middle, middle + "\n|视图|$xx$||(n,)|共享存储|")
     chapter = chapter.replace("1  return x", "1  xx ← x\n2  return xx")
     proof = cuda_resource_chapter().replace("| $x$ | `Bytes`", "| $x,xx$ | `Bytes`")
     document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=proof)
@@ -1156,7 +1292,7 @@ def test_child_shape_read_is_scoped_to_the_child(tmp_path, capsys):
 
 
 def test_gpu_scalar_requires_resource_proof_even_on_its_own(tmp_path, capsys):
-    chapter_five = CHAPTER_FIVE.replace("$x$||", "$x$|()|", 1)
+    chapter_five = CHAPTER_FIVE.replace("$x$|||", "$x$||()|", 1)
     status, output = run_check(proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter_five), tmp_path, capsys)
     assert status == 1
     assert "RESOURCE_NA" in output

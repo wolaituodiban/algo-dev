@@ -66,7 +66,7 @@ PSEUDOCODE_LATEX_SYMBOLS = {
 }
 COMPLEXITY_HEADER = ["操作（来源行）", "单次/单位成本", "频次阶", "小计", "span"]
 VARIABLE_HEADER = ["变量", "符号", "语义"]
-GPU_VARIABLE_HEADER = ["变量", "符号", "GPU张量形状", "语义"]
+GPU_VARIABLE_HEADER = ["变量", "符号", "CPU对象属性", "GPU张量形状", "语义"]
 RESOURCE_HEADER = ["操作（来源行）", "存活字段列表", "额外开销", "行内峰值"]
 COMPUTE_HEADER = ["操作（来源行）", "详细计算", "汇总"]
 INTEGER_TRIPLE = re.compile(r"^\(\d+,\d+,\d+\)$")
@@ -213,33 +213,68 @@ def table_cells(line: str) -> list[str] | None:
     return [cell.strip() for cell in cells]
 
 
-def math_identifiers(value: str, expand: bool = True) -> set[str]:
-    identifiers = {
-        identifier.strip("_")
-        for identifier in IDENTIFIER.findall(LATEX_COMMAND.sub("", value))
-        if identifier.strip("_") and not identifier.isdecimal()
-    }
-    if expand:
-        for identifier in tuple(identifiers):
-            if "_" in identifier:
-                identifiers.update(
-                    part
-                    for part in identifier.split("_")
-                    if part and not part.isdecimal()
-                )
-    return identifiers
+MATH_IDENTIFIER = re.compile(r"[^\W\d_][^\W_]*(?:_(?:\{[^{}]+\}|[^\W_]+))*")
+BARE_MATH = re.compile(r"[A-Za-zΑ-ωℓ0-9_\\{}\[\]^+*/().,≤≥<>=∣|−\s-]+")
+CPU_ATTRIBUTE_REFERENCE = re.compile(r"`([^`]+：[^`]+)`")
+SEMANTIC_SCALE = re.compile(
+    r"(?:规模|形状|维度|元素数|顶点数|面数|边数|节点数|行数|列数|总数|数量"
+    r"|(?:数组|列表|序列)长度)"
+    r"\s*(?:为|是|等于|[:：=＝]|\$)"
+    r"|(?:含有?|共有?|包含)\s*(?:\$[^$]+\$|[a-zA-Z0-9_]+)\s*(?:个|条|项|行|列|维)"
+    r"|\$[^$]+\$\s*(?:为|表示|是)[^；;，。]{0,24}"
+    r"(?:总数|数量|元素数|顶点数|面数|边数|节点数|行数|列数)"
+    r"|\b(?:float|u?int|bool)\d*\s*\$?\[[^\]]+\]"
+)
 
 
-def math_expression_problem(expression: str, symbols: set[str]) -> str | None:
+def math_command(match: re.Match) -> str:
+    command = match[1]
+    return PSEUDOCODE_LATEX_SYMBOLS.get(command, "_" if command == "_" else " ")
+
+
+def math_identifiers(value: str) -> set[str]:
+    value = LATEX_COMMAND.sub(math_command, value)
+    return {re.sub(r"_\{(\w+)\}", r"_\1", name) for name in MATH_IDENTIFIER.findall(value)}
+
+
+@dataclass
+class CpuAttribute:
+    field: str
+    pair: str
+    symbols: set[str]
+    line: int
+    is_input: bool
+
+
+def parse_cpu_attributes(cell: str, field: str, line: int, is_input: bool) -> list[CpuAttribute] | None:
+    attributes = []
+    if not cell:
+        return attributes
+    for entry in cell.split("；"):
+        key, colon, value = entry.partition("：")
+        value = value.strip()
+        if not key.strip() or not colon or not value or "：" in value or value.count("$") % 2:
+            return None
+        expressions = MATH_SPAN.findall(value)
+        if not expressions and BARE_MATH.fullmatch(value) and not re.fullmatch(r"\w+(?:\s+\w+)+", value):
+            expressions = [value]
+        symbols = {name for expression in expressions for name in math_identifiers(expression)} - MATH_FUNCTIONS
+        attributes.append(CpuAttribute(field, f"{key.strip()}：{value}", symbols, line, is_input))
+    return attributes
+
+
+def math_expression_problem(expression: str, symbols: set[str], used: set[str] | None = None) -> str | None:
     problems = []
     commands = LATEX_COMMAND.findall(expression)
-    unsupported = sorted({command for command in commands if command not in LATEX_COMMANDS})
+    unsupported = sorted(set(commands) - LATEX_COMMANDS - PSEUDOCODE_LATEX_SYMBOLS.keys())
     if unsupported:
         problems.append("unsupported math commands: " + ", ".join(unsupported))
-    identifiers = math_identifiers(expression, expand=False)
+    identifiers = math_identifiers(expression)
     unknown = sorted(identifiers - symbols - MATH_FUNCTIONS)
     if unknown:
         problems.append("non-input symbols: " + ", ".join(unknown))
+    if used is not None and not problems:
+        used.update(identifiers - MATH_FUNCTIONS)
     return "; ".join(problems) if problems else None
 
 
@@ -265,35 +300,38 @@ def o_expression(cell: str) -> str | None:
     return expression if depth == 0 and expression else None
 
 
-def cost_cell_problem(cell: str, symbols: set[str]) -> str | None:
+def cost_cell_problem(cell: str, symbols: set[str], used: set[str] | None = None) -> str | None:
     if cell.strip() in {"同上", "同左", "—"}:
         return None
     expression = o_expression(cell)
     if expression is None:
         return "expected O(...) with input-scale symbols"
-    return math_expression_problem(expression, symbols)
+    return math_expression_problem(expression, symbols, used)
 
 
 def valid_cost_cell(cell: str, symbols: set[str]) -> bool:
     return cost_cell_problem(cell, symbols) is None
 
 
-def bound_cell_problem(cell: str, symbols: set[str]) -> str | None:
+def bound_cell_problem(cell: str, symbols: set[str], used: set[str] | None = None) -> str | None:
     if cell.strip() in {"同上", "同左", "—"}:
         return None
     average, separator, worst = cell.partition("；最坏：")
     if not separator or not average.startswith("平均："):
         return "expected 平均：…；最坏：…"
     problems = []
+    reads = set()
     average_value = average.removeprefix("平均：")
     if average_value.strip() not in {"同上", "同左", "—", "未建立"}:
-        problem = cost_cell_problem(average_value, symbols)
+        problem = cost_cell_problem(average_value, symbols, reads)
         if problem:
             problems.append("average: " + problem)
     if worst.strip() not in {"同上", "同左", "—"}:
-        problem = cost_cell_problem(worst, symbols)
+        problem = cost_cell_problem(worst, symbols, reads)
         if problem:
             problems.append("worst: " + problem)
+    if used is not None and not problems:
+        used.update(reads)
     return "; ".join(problems) if problems else None
 
 
@@ -301,12 +339,30 @@ def valid_bound_cell(cell: str, symbols: set[str]) -> bool:
     return bound_cell_problem(cell, symbols) is None
 
 
-def frequency_cell_problem(cell: str, symbols: set[str]) -> str | None:
+def frequency_cell_problem(
+    cell: str, symbols: set[str], used: set[str] | None = None, input_pairs: set[str] | None = None,
+) -> str | None:
     problems = []
-    for expression in MATH_SPAN.findall(cell):
-        problem = math_expression_problem(expression, symbols)
+    reads = set()
+    pairs = CPU_ATTRIBUTE_REFERENCE.findall(cell)
+    for pair in pairs:
+        if pair not in (input_pairs or ()):
+            problems.append(f"unknown CPU input attribute: {pair}")
+        reads.add(pair)
+    cell = CPU_ATTRIBUTE_REFERENCE.sub(" ", cell)
+    if pairs and not cell.strip():
+        return "expected a frequency for the cited CPU input attribute"
+    expressions = MATH_SPAN.findall(cell)
+    prose = MATH_SPAN.sub(" ", cell)
+    prose = re.sub(r"(?<![A-Za-z0-9_])[AP]\d+-L\d+(?:[–—-](?:L)?\d+)?(?![A-Za-z0-9_])", " ", prose)
+    expressions.extend(BARE_MATH.findall(prose))
+    for expression in expressions:
+        expression = expression.strip()
+        problem = math_expression_problem(o_expression(expression) or expression, symbols, reads)
         if problem:
             problems.append(problem)
+    if used is not None and not problems:
+        used.update(reads)
     return "; ".join(problems) if problems else None
 
 
@@ -346,6 +402,7 @@ def parse_variable_table(
     section: Section,
     line_offset: int,
     expected_header: list[str],
+    cpu_attributes: list[CpuAttribute],
     declarations: list[tuple[int, str]] | None = None,
 ) -> tuple[int | None, list[Issue]]:
     issues = []
@@ -379,14 +436,26 @@ def parse_variable_table(
             ))
             position += 1
             continue
-        if header == GPU_VARIABLE_HEADER and not valid_gpu_shape(cells[2]):
-            issues.append(Issue("GPU_SHAPE", line_offset + position, "expected a shape tuple or blank cell", section))
+        if header == GPU_VARIABLE_HEADER:
+            _, _, cpu, gpu, semantics = cells
+            attributes = parse_cpu_attributes(cpu, cells[1], line_offset + position, symbols is not None)
+            if attributes is None:
+                issues.append(Issue("CPU_ATTRIBUTE", line_offset + position, "expected KEY：VALUE pairs", section))
+            else:
+                cpu_attributes.extend(attributes)
+                if symbols is not None:
+                    for attribute in attributes:
+                        symbols.update(attribute.symbols)
+            if not valid_gpu_shape(gpu):
+                issues.append(Issue("GPU_SHAPE", line_offset + position, "expected a shape tuple or blank cell", section))
+            elif symbols is not None:
+                symbols.update(math_identifiers(gpu))
+            if SEMANTIC_SCALE.search(semantics):
+                issues.append(Issue(
+                    "SEMANTIC_SCALE", line_offset + position, "scale declared in the semantics column", section,
+                ))
         if declarations is not None:
             declarations.append((line_offset + position, cells[1]))
-        if symbols is not None:
-            symbols.update(math_identifiers(cells[1]))
-            for expression in MATH_SPAN.findall(cells[-1]):
-                symbols.update(math_identifiers(expression))
         row_count += 1
         position += 1
     if not row_count:
@@ -427,6 +496,7 @@ def parse_complexity_table(
     symbols: set[str],
     section: Section,
     line_offset: int,
+    cpu_attributes: list[CpuAttribute],
 ) -> tuple[int | None, list[Issue]]:
     issues = []
     position = skip_blank_lines(lines, position)
@@ -469,6 +539,8 @@ def parse_complexity_table(
         ))
     position += 2
     row_count = 0
+    used = set()
+    input_pairs = {attr.pair for attr in cpu_attributes if attr.is_input}
     while position < len(lines):
         cells = table_cells(lines[position])
         if cells is None:
@@ -483,10 +555,10 @@ def parse_complexity_table(
             position += 1
             continue
         checks = (
-            ("COST_CELL", 1, cost_cell_problem(cells[1], symbols)),
-            ("FREQUENCY_CELL", 2, frequency_cell_problem(cells[2], symbols)),
-            ("BOUND_CELL", 3, bound_cell_problem(cells[3], symbols)),
-            ("BOUND_CELL", 4, bound_cell_problem(cells[4], symbols)),
+            ("COST_CELL", 1, cost_cell_problem(cells[1], symbols, used)),
+            ("FREQUENCY_CELL", 2, frequency_cell_problem(cells[2], symbols, used, input_pairs)),
+            ("BOUND_CELL", 3, bound_cell_problem(cells[3], symbols, used)),
+            ("BOUND_CELL", 4, bound_cell_problem(cells[4], symbols, used)),
         )
         for code, _, problem in checks:
             if problem:
@@ -496,6 +568,15 @@ def parse_complexity_table(
     if not row_count:
         issues.append(Issue("COMPLEXITY_TABLE", line_offset + position, "missing rows", section))
         return None, issues
+    for attr in cpu_attributes:
+        if attr.pair in used:
+            continue
+        missing = (attr.symbols or {attr.pair}) - used
+        if missing:
+            issues.append(Issue(
+                "UNUSED_CPU_ATTRIBUTE", attr.line,
+                f"{attr.field} {attr.pair}: not used in complexity: {', '.join(sorted(missing))}", section,
+            ))
     return position, issues
 
 
@@ -510,6 +591,7 @@ def algorithm_section_issues(
 ) -> list[Issue]:
     issues = []
     declarations = []
+    cpu_attributes = []
     lines = segment.splitlines()
     line_offset = section.line
     heading = f"{'#' * section.level} {section.title}"
@@ -566,6 +648,7 @@ def algorithm_section_issues(
             section,
             line_offset,
             GPU_VARIABLE_HEADER if algorithm.startswith("A") else VARIABLE_HEADER,
+            cpu_attributes,
             declarations if require_pseudocode_symbols else None,
         )
         issues.extend(table_issues)
@@ -624,6 +707,7 @@ def algorithm_section_issues(
             symbols or set(),
             section,
             line_offset,
+            cpu_attributes,
         )
         issues.extend(table_issues)
         if table_end is None:
@@ -833,7 +917,7 @@ def gpu_shape_fields(lines: list[str]) -> set[str]:
     fields = set()
     for title in ("输入变量表", "输出变量表", "中间变量表"):
         for cells in variable_rows(lines, title, GPU_VARIABLE_HEADER):
-            if cells[2] and valid_gpu_shape(cells[2]):
+            if cells[3] and valid_gpu_shape(cells[3]):
                 fields.add(normalize_pseudocode_text(canonical_variable(cells[1])).replace(" ", ""))
     return fields
 
