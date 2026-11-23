@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -850,6 +851,8 @@ def algorithm_io_maps(
             "output": variable_table_symbols(main_lines, "输出变量表", VARIABLE_HEADER),
         }
     }
+    signatures = {}
+    operations = {}
     chapter_spans = [("P", naive_details), ("A", engineering)]
     for prefix, chapter in chapter_spans:
         header = GPU_VARIABLE_HEADER if prefix == "A" else VARIABLE_HEADER
@@ -861,11 +864,26 @@ def algorithm_io_maps(
             )
             section_lines = lines[section.line - 1:end - 1]
             number = expected if prefix == "A" else expected + 1
+            if prefix == "A":
+                algorithm = f"A{number}"
+                code = re.search(rf"^```text\s*\nAlgorithm {algorithm}:\s*(\w+)\s*\(.*?^\s*1\s+(.*?)^```[ \t]*$",
+                                 "\n".join(section_lines), re.M | re.S)
+                if code:
+                    signatures[algorithm] = code[1]
+                    operations[algorithm] = set(re.findall(r"(?<!\w)(\w+)\s*\(", code[2]))
             maps[f"{prefix}{number}"] = {
                 "input": variable_table_symbols(section_lines, "输入变量表", header),
                 "output": variable_table_symbols(section_lines, "输出变量表", header),
                 "shapes": gpu_shape_fields(section_lines),
             }
+    if engineering.children:
+        topology = lines[engineering.line:engineering.children[0].line - 1]
+        for line in topology:
+            edge = re.search(r"\bAlgorithm (A\d+)\b.*?[（(](A\d+)-L\d+", line)
+            if edge:
+                child, parent = edge.groups()
+                if child != parent and signatures.get(child) in operations.get(parent, ()):
+                    maps[parent].setdefault("children", set()).add(child)
     return maps
 
 
@@ -1006,6 +1024,14 @@ EXPRESSION_NODES = (
 )
 
 
+def resource_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and re.fullmatch(r"A\d+", node.value.id):
+        return f"{node.value.id}.{node.attr}"
+    return None
+
+
 def shape_expression_problem(
     expression: str, shapes: set[str], formulas: dict[str, int | None], parameters: set[str],
 ) -> str | None:
@@ -1019,9 +1045,9 @@ def shape_expression_problem(
     while pending:
         node = pending.pop()
         if isinstance(node, ast.Call):
-            if not isinstance(node.func, ast.Name) or node.keywords:
+            name = resource_name(node.func)
+            if name is None or node.keywords:
                 return "expected a named formula or a standard operation"
-            name = node.func.id
             if name in SHAPE_READERS:
                 if len(node.args) != 1 or ast.unparse(node.args[0]).replace(" ", "") not in shapes:
                     return "shape operand must have a declared GPU tensor shape"
@@ -1032,17 +1058,18 @@ def shape_expression_problem(
                 callback = (index == 0 and name in ("map", "filter", "filterfalse", "reduce")) or (
                     index == 1 and name == "accumulate"
                 )
-                if callback and isinstance(arg, ast.Name) and (
-                    arg.id in FORMULA_OPERATIONS or formulas.get(arg.id) is not None
-                ):
-                    continue
                 if callback:
-                    return "expected an earlier formula function or standard operation"
+                    target = resource_name(arg)
+                    if target in FORMULA_OPERATIONS or formulas.get(target) is not None:
+                        continue
+                    return "expected a proven formula function or standard operation"
                 pending.append(arg)
             continue
-        if isinstance(node, ast.Name):
-            if node.id not in parameters and (node.id not in formulas or formulas[node.id] is not None):
-                return f"undeclared resource operand: {node.id}"
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            name = resource_name(node)
+            if name not in parameters and (name not in formulas or formulas[name] is not None):
+                return f"undeclared resource operand: {ast.unparse(node)}"
+            continue
         elif isinstance(node, ast.Constant):
             if type(node.value) not in (int, float):
                 return "expected a numeric constant"
@@ -1054,8 +1081,9 @@ def shape_expression_problem(
 
 def resource_proof_formulas(
     lines: list[str], start: int, end: int, section: Section, shapes: set[str],
+    imports: dict[str, int | None],
 ) -> tuple[dict[str, int | None], list[Issue]]:
-    formulas = {}
+    formulas = imports.copy()
     issues = []
     seen = set()
     prefix = lines[start].split()[0]
@@ -1336,12 +1364,45 @@ def proof_paragraph_issues(
     return issues
 
 
+def child_resource_formulas(
+    lines: list[str], chapter: Section, end_line: int, io_maps: dict[str, dict[str, object]],
+) -> dict[str, dict[str, int | None]]:
+    # A caller can precede its callee. Publish only formulas whose operands have already resolved.
+    imports = {algorithm: {} for algorithm in io_maps}
+    callers = {}
+    for parent, fields in io_maps.items():
+        for child in fields.get("children", ()):
+            callers.setdefault(child, []).append(parent)
+    proofs = {}
+    for index, section in enumerate(chapter.children):
+        algorithm = f"A{index}"
+        end = chapter.children[index + 1].line if index + 1 < len(chapter.children) else end_line
+        body = lines[section.line - 1:end - 1]
+        start = next((i for i, line in enumerate(body) if line.strip().startswith(f"6.{index}5 资源峰值。")), None)
+        if algorithm in callers and start is not None and "资源峰值。N/A" not in body[start].replace(" ", ""):
+            stop = next((i for i in range(start + 1, len(body)) if body[i].lstrip().startswith(("|", "- **金"))), len(body))
+            proofs[algorithm] = body, start, stop, section
+    pending = deque(proofs)
+    while pending:
+        child = pending.popleft()
+        formulas, _ = resource_proof_formulas(*proofs[child], io_maps[child]["shapes"], imports[child])
+        for parent in callers[child]:
+            additions = {f"{child}.{key}": value for key, value in formulas.items()
+                         if "." not in key and f"{child}.{key}" not in imports[parent]}
+            if additions:
+                imports[parent].update(additions)
+                if parent in proofs and parent not in pending:
+                    pending.append(parent)
+    return imports
+
+
 def resource_issues(
     lines: list[str],
     start: int,
     section: Section,
     io_maps: dict[str, dict[str, object]],
     algorithm: str,
+    imports: dict[str, int | None],
 ) -> list[Issue]:
     issues = []
     shapes = io_maps[algorithm]["shapes"]
@@ -1371,7 +1432,7 @@ def resource_issues(
             "missing resource peak table after the proof", section,
         )]
     issues.extend(proof_paragraph_issues(lines, start + 1, position, section))
-    formulas, formula_issues = resource_proof_formulas(lines, start, position, section, shapes)
+    formulas, formula_issues = resource_proof_formulas(lines, start, position, section, shapes, imports)
     issues.extend(formula_issues)
     while position < len(lines):
         position, table_issues = parse_resource_peak_table(
@@ -1416,6 +1477,7 @@ def correctness_issues(
     issues = []
     if not children:
         return [Issue("CHAPTER_STRUCTURE", chapter.line, "missing subsections", chapter)]
+    imports = child_resource_formulas(lines, chapter, next_chapter_line, io_maps)
     prefix = lines[chapter.line:children[0].line - 1]
     for offset, line in enumerate(prefix, chapter.line + 1):
         if line.strip():
@@ -1452,7 +1514,7 @@ def correctness_issues(
                 seen.add(obligation)
                 if obligation == 5:
                     issues.extend(resource_issues(
-                        section_lines, position, section, io_maps, f"A{expected}",
+                        section_lines, position, section, io_maps, f"A{expected}", imports.get(f"A{expected}", {}),
                     ))
                     position = len(section_lines)
                     in_proposition = False

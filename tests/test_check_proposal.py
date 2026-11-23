@@ -1042,6 +1042,62 @@ def gpu_proposal():
     return proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=gpu, chapter_six=cuda_resource_chapter())
 
 
+def called_resource_proposal():
+    document = gpu_proposal()
+    first = document.index("### 5.0 ")
+    end = document.index("## 6. 正确性", first)
+    parent = document[first:end]
+    child = parent.replace("5.0", "5.1").replace("A0", "A1").replace("ReturnInput", "Child")
+    parent = parent.replace("1  return x", "1  return Child(x)")
+    document = document[:first] + parent + child + document[end:]
+    document = document.replace("Algorithm A0\n```", "Algorithm A0\n└─ Algorithm A1 Child（A0-L1）\n```", 1)
+    proof = cuda_resource_chapter().replace("6.0", "6.1").replace("A0", "A1").replace("ReturnInput", "Child")
+    proof = proof.replace("`Peak = Bytes`", "`Peak = Bytes`\n\n6.153 两份工作量。\n`Twice(n) = 2*n`")
+    document = document.replace("## 7. ", proof + "\n\n## 7. ", 1)
+    return document.replace("`Peak = Bytes`", "`Peak = A1.Twice(A1.Bytes)`", 1)
+
+
+def test_parent_can_use_child_resource_formulas_in_proof_and_table(tmp_path, capsys):
+    document = called_resource_proposal().replace("| `Bytes` | `Peak` |", "| `A1.Bytes` | `A1.Twice(Bytes)` |", 1)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0, output
+
+
+@pytest.mark.parametrize("reference", [
+    "A2.Bytes", "A0.Bytes", "A1.missing", "A1.x", "shape(A1.x)", "A1.Bytes()", "A1.Twice", "A1.Twice(1,2)",
+])
+def test_parent_rejects_invalid_child_resource_reference(reference, tmp_path, capsys):
+    document = called_resource_proposal().replace("A1.Twice(A1.Bytes)", reference, 1)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and "RESOURCE_PROOF" in output
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("└─ Algorithm A1 Child（A0-L1）", ""),
+    ("1  return Child(x)", "1  return x"),
+    ("`Twice(n) = 2*n`", "`Twice(n) = 2*missing`"),
+    ("`Twice(n) = 2*n`", "`Twice(n) = A0.Peak+n`"),
+])
+def test_child_resource_proof_must_exist_on_a_direct_call(before, after, tmp_path, capsys):
+    document = called_resource_proposal().replace(before, after)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and "RESOURCE_PROOF" in output
+
+
+def test_circular_resource_dependencies_are_not_proofs(tmp_path, capsys):
+    document = called_resource_proposal().replace(
+        "└─ Algorithm A1 Child（A0-L1）", "└─ Algorithm A1 Child（A0-L1）\n   └─ Algorithm A0 ReturnInput（A1-L1）",
+    )
+    start = document.index("### 5.1 ")
+    document = document[:start] + document[start:].replace("1  return x", "1  return ReturnInput(x)", 1)
+    document = document.replace("`Twice(n) = 2*n`", "`Twice(n) = n+A0.Peak`")
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and "RESOURCE_PROOF" in output
+
+    status, output = run_check(document.replace("n+A0.Peak", "n+A0.Bytes"), tmp_path, capsys)
+    assert status == 0, output
+
+
 def test_shape_formulas_use_prior_proofs_and_scalar_shape(tmp_path, capsys):
     status, output = run_check(gpu_proposal(), tmp_path, capsys)
     assert status == 0, output
