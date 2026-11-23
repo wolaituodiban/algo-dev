@@ -36,7 +36,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
    CUDA资源试金石调用与被测算法同入参的独立估计函数，返回字节数须
    与文档独立推导值精确相等；细则见 `references/stage-implementation.md` §8。
    实测监控与量级估计不算证明；OOM归因须先对拍；失效硬报错。
-   形式分类、模板与19条文献见 `references/proof-forms.md`，不剪枝。
+   形式分类、模板与19条文献见 `references/stage-proposal.md` §6，不剪枝。
 4. **方案先于代码**：任何代码新增或修改（含纯代码小修与一句话级修复）
    都必须以对应方案已在案且与《形式化》一致为前提；无方案先完成
    对应写作阶段，禁止直接写码。
@@ -53,7 +53,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 [^s4]: 双层结构在案（P 框 = 参考层、A 框含内核节 = 被实现层、输入输出等价）；
     调用拓扑与复杂度表规则见 `references/stage-proposal.md`；
-    **证明义务一对五无空格、双向无孤儿（含无 P 框孤儿）**（细则 → `references/proof-forms.md`）；
+    **证明义务一对五无空格、双向无孤儿（含无 P 框孤儿）**（细则 → `references/stage-proposal.md` §6）；
     健全性证明针对P、终止块落迭代界量并证明；§6试金石同S2
 
 两个非对称（"判官先行"的意义所在）：S3 的验收来源是**试金石**——验证器自身
@@ -178,7 +178,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   顶层 pytest 的运行行为。
 - **封闭系统**：各产出物的数量与章节以对应阶段规范
   （`references/stage-*`）为封闭清单；每章节允许的块与符号来源以
-  对应规范（`references/stage-proposal.md` 详细规范）为封闭清单——清单之外的
+  对应规范（`references/stage-proposal.md`）为封闭清单——清单之外的
   内容、章节与符号一律禁止，不设例外通道。
 - **锚点体系**：契约用 `问题式(n)`/`问题Ck`；方案计算只在 P/A 框，
   主流程为 P0/A0，内核同为 A 框，不设框外公式或方案式号。
@@ -237,8 +237,7 @@ tmp 归档/用户自改方案接手规则时，整份读。
 
 **S2 验证器方案**：
 
-- `references/stage-proposal.md`（公共要求及S2差异）
-- **`references/proof-forms.md`（证明义务一对五，硬门）**
+- `references/stage-proposal.md`（公共要求、S2差异及证明义务硬门）
 - `examples/shortest-path-verifier-proposal.md`（完整范例）
 - `references/shared-markdown-format.md`（横切）
 
@@ -248,8 +247,7 @@ tmp 归档/用户自改方案接手规则时，整份读。
 
 **S4 求解器方案**：
 
-- `references/stage-proposal.md`（公共要求及S4差异）
-- **`references/proof-forms.md`（证明义务一对五，硬门）**
+- `references/stage-proposal.md`（公共要求、S4差异及证明义务硬门）
 - `examples/sssp-workfront-sweep-proposal.md`（完整范例）
 - `references/shared-markdown-format.md`（横切）
 

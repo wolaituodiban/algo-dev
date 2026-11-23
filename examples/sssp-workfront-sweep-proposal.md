@@ -295,7 +295,7 @@ Algorithm A2: ReconstructPathImpl(parent, t)   Called by: A0-L12
 6.01 健全性。P0返回路径P时，P是问题C1意义下的可行解（s→t简单路径）且
 长度 = d[t] = δ(s,t)；δ(s,v)/δ[v]/δ表示问题式(1)的最优距离及其向量。
 
-6.011 P0定标论证（Dijkstra 1959；proof-forms D形）
+6.011 P0定标论证（Dijkstra 1959；stage-proposal §6.2 D形）
 ⟹ P0 终止时 d = δ；父节点先于子节点定标 ⟹ parent 链无环。
 P1沿父指针回溯得简单路径（问题C1）。
 
