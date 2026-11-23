@@ -163,13 +163,58 @@ def test_cli_resolves_paths_relative_to_map_and_includes_nested_sections(files):
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize("proposal_path", ["../design/方案.md", "../design/缺失.md"])
+def test_cli_reports_every_extra_line_even_when_proposal_is_unreadable(files, proposal_path):
+    mapping = files["map"]
+    content = MAPPING.replace("../design/方案.md", proposal_path)
+    content = content.replace("# 示例方案实现映射", "标题之前的说明\n# 示例方案实现映射")
+    content = content.replace("## A0 Run", "A7 额外接收 device。\n<!-- 备注 -->\n## A0 Run")
+    content = content.replace("函数：", "> 接口说明\n函数：", 1)
+    content += "\n- 附注\n"
+    mapping.write_text(content, encoding="utf-8")
+    result = run_map(files)
+    extras = {"标题之前的说明", "A7 额外接收 device。", "<!-- 备注 -->", "> 接口说明", "- 附注"}
+    expected = [
+        f"{Path('map') / '映射.md'} 第 {number} 行：检验不通过，存在映射格式之外的内容：{line}"
+        for number, line in enumerate(content.splitlines(), 1) if line in extras
+    ]
+    reported = result.stdout.splitlines()
+    assert sorted(line for line in reported if "检验不通过" in line) == sorted(expected)
+    assert len(reported) == len(expected) + int("缺失" in proposal_path)
+    assert result.returncode == 1
+    assert result.stderr == ""
+
+
+def test_cli_does_not_read_code_examples_as_mapping_content(files):
+    content = MAPPING.replace("## A0 Run", "```md\n## A42\n函数：fake.py::fake\n```\n## A0 Run")
+    files["map"].write_text(content + "    | 输入 | 附注 | extra |\n", encoding="utf-8")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    assert len(lines) == 5
+    assert all("检验不通过" in line for line in lines)
+    assert any("函数：fake.py::fake" in line for line in lines)
+    assert any("附注" in line for line in lines)
+
+
+def test_cli_reports_extra_text_and_missing_variable_together(files):
+    replace(files["map"], "| 输出 | 就绪 | ready |", "待补变量")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "检验不通过，存在映射格式之外的内容：待补变量" in result.stdout
+    assert "A2.1 缺少输出映射：就绪" in result.stdout
+    assert "校验通过" not in result.stdout
+    assert result.stderr == ""
+
+
 @pytest.mark.parametrize(
     ("original", "replacement", "diagnostic"),
     [
         ("## A2.1 Setup", "## A2 Setup", "重复定义 A2 小节"),
         ("## A2.1 Setup", "## A2.2 Setup", "缺少 A2.1 小节"),
         ("## A2.1 Setup", "## A9 Setup", "A9 不在方案第五章中"),
-        ("## A2.1 Setup", "### A2.1 Setup", "A2 函数行后应只有一张"),
+        ("## A2.1 Setup", "### A2.1 Setup", "检验不通过，存在映射格式之外的内容：### A2.1 Setup"),
         ("| 输出 | 就绪 | ready |", "", "A2.1 缺少输出映射：就绪"),
         ("| 输入 | 配置 | config |", "| 输出 | 配置 | config |", "A0 缺少输入映射：配置"),
         ("| 输入 | 配置 | config |", "| 输入 | 临时量 | config |", "A0 多余的输入映射：临时量"),

@@ -186,25 +186,52 @@ def read_target(binding: Binding, directory: Path, value: str) -> None:
     binding.function = function.replace("::", ".")
 
 
-def read_variable_rows(binding: Binding, lines: list[str], first_line: int) -> None:
-    """Read each usable row, including rows following a local Markdown error."""
+def unexpected_content(path: Path, number: int, line: str) -> str:
+    return f"{path} 第 {number} 行：检验不通过，存在映射格式之外的内容：{line.strip()}"
+
+
+def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int) -> None:
+    """Read the function path and table, continuing after local format errors."""
+    algorithm = binding.algorithm
     header_found = False
     separator_found = False
+    last_table_line = None
+    target_found = False
     seen = set()
     for line_number, line in enumerate(lines, start=first_line):
-        if not line.strip() or re.match(r"^\s*函数[:：]", line):
+        if not line.strip():
             continue
-        algorithm = binding.algorithm
+        target = re.match(r"^\s*函数[:：](.*)$", line)
+        if target:
+            if target_found:
+                binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 重复登记函数位置")
+            else:
+                try:
+                    read_target(binding, path.parent, target.group(1))
+                except (OSError, RuntimeError, ValueError) as error:
+                    binding.problems.append(f"{path} 第 {line_number} 行：{error}")
+            target_found = True
+            continue
         cells = table_cells(line)
+        if cells is None:
+            binding.problems.append(unexpected_content(path, line_number, line))
+            continue
+        if last_table_line is not None and line_number != last_table_line + 1:
+            binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 映射表不连续")
+        last_table_line = line_number
         if cells == MAP_HEADER:
+            if not target_found:
+                binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 映射表应在函数位置之后")
             if header_found:
                 binding.problems.append(f"{algorithm} 第 {line_number} 行重复方向、方案变量、代码变量表头")
             header_found = True
         elif is_separator(cells):
-            if separator_found:
+            if not header_found:
+                binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 分隔行前缺少表头")
+            elif separator_found:
                 binding.problems.append(f"{algorithm} 第 {line_number} 行重复表格分隔行")
             separator_found = header_found
-        elif cells:
+        else:
             direction, name, code = (unquote(cell) for cell in [*cells, "", ""][:3])
             row = VariableBinding(direction, name, code)
             binding.variables.append(row)
@@ -220,49 +247,62 @@ def read_variable_rows(binding: Binding, lines: list[str], first_line: int) -> N
             if (direction, name) in seen:
                 row.problems.append(f"{context} 重复映射")
             seen.add((direction, name))
-        else:
-            binding.problems.append(
-                f"{algorithm} 函数行后应只有一张映射表（第 {line_number} 行）：{line.strip()}"
-            )
+    if not target_found:
+        binding.problems.append(f"{algorithm} 缺少 函数：相对源码路径::限定函数名")
     if not header_found:
         binding.problems.append(f"{binding.algorithm} 缺少表头：{' | '.join(MAP_HEADER)}")
     elif not separator_found:
         binding.problems.append(f"{binding.algorithm} 缺少有效的三列表格分隔行")
 
 
-def read_map(path: Path) -> tuple[Path, list[Binding]]:
-    text = path.read_text(encoding="utf-8-sig")
-    lines = text.splitlines()
-    sections = chapters(split_sections(text))
-    preamble = outside_fences(lines[:sections[0].line - 1] if sections else lines)
-    proposals = [match.group(1).strip() for line in preamble if (match := re.match(r"^\s*方案[:：](.*)", line))]
-    if len(proposals) != 1:
-        raise ValueError("映射文首应有一行 方案：相对路径")
-    proposal = resolve_path(path.parent, unquote(proposals[0]), "方案")
+def read_map(path: Path) -> tuple[Path | None, list[Binding], list[str]]:
+    raw = path.read_text(encoding="utf-8-sig").splitlines()
+    lines = outside_fences(raw)
+    problems = []
+    for i, line in enumerate(raw):
+        if line.strip() and (not lines[i] or line.expandtabs(4).startswith("    ")):
+            problems.append(unexpected_content(path, i + 1, line))
+            lines[i] = ""
+
+    sections = [
+        section for section in chapters(split_sections("\n".join(lines)))
+        if re.match(rf"A{ALGORITHM_NUMBER}(?=\s|$)", section.title)
+    ]
+    preamble = lines[:sections[0].line - 1] if sections else lines
+    proposal = None
+    path_found = False
+    title_found = False
+    for number, line in enumerate(preamble, start=1):
+        if not line.strip():
+            continue
+        if not title_found and not path_found and re.fullmatch(r"#\s+\S.*", line):
+            title_found = True
+            continue
+        match = re.match(r"^\s*方案[:：](.*)$", line)
+        if not match:
+            problems.append(unexpected_content(path, number, line))
+        elif path_found:
+            problems.append(f"{path} 第 {number} 行：检验不通过，重复登记方案路径")
+        else:
+            path_found = True
+            try:
+                proposal = resolve_path(path.parent, unquote(match.group(1).strip()), "方案")
+            except (OSError, RuntimeError, ValueError) as error:
+                problems.append(f"{path} 第 {number} 行：{error}")
+    if not path_found:
+        problems.append(f"{path}：映射文首应有一行 方案：相对路径")
+
     bindings = []
     seen = set()
     for section, section_lines in section_bodies(lines, sections, len(lines) + 1):
-        heading = re.match(rf"(A{ALGORITHM_NUMBER})(?=\s|$)", section.title)
-        algorithm = heading.group(1) if heading else section.title
+        algorithm = section.title.split()[0]
         binding = Binding(algorithm)
         bindings.append(binding)
-        if heading is None:
-            binding.problems.append(f"映射第 {section.line} 行应为子过程标题：## A0 名称")
         if algorithm in seen:
             binding.problems.append(f"映射重复定义 {algorithm} 小节（第 {section.line} 行）")
         seen.add(algorithm)
-        targets = [match.group(1) for line in section_lines if (match := re.match(r"^\s*函数[:：](.*)", line))]
-        if not targets:
-            binding.problems.append(f"{algorithm} 缺少 函数：相对源码路径::限定函数名")
-        else:
-            if len(targets) > 1:
-                binding.problems.append(f"{algorithm} 重复登记函数位置：{', '.join(targets)}")
-            try:
-                read_target(binding, path.parent, targets[0])
-            except (OSError, RuntimeError, ValueError) as error:
-                binding.problems.append(str(error))
-        read_variable_rows(binding, section_lines, section.line + 1)
-    return proposal, bindings
+        read_binding(binding, path, section_lines, section.line + 1)
+    return proposal, bindings, problems
 
 
 def local_nodes(node: ast.AST) -> Iterator[ast.AST]:
@@ -536,8 +576,19 @@ def interface_errors(
 
 
 def check_map(path: Path) -> list[str]:
-    proposal, bindings = read_map(path)
-    expected, errors = read_proposal(proposal)
+    proposal, bindings, errors = read_map(path)
+    expected = None
+    if proposal is not None:
+        try:
+            expected, proposal_errors = read_proposal(proposal)
+        except (OSError, RuntimeError, ValueError) as error:
+            errors.append(f"{proposal}：{error}")
+        else:
+            errors.extend(proposal_errors)
+    if expected is None:
+        for binding in bindings:
+            errors.extend(binding.problems)
+        return errors
     seen = {binding.algorithm for binding in bindings}
     for algorithm in expected.keys() - seen:
         bindings.append(Binding(algorithm, problems=[f"缺少 {algorithm} 小节"]))
