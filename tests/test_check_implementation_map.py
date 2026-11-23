@@ -159,7 +159,8 @@ def replace(path, original, replacement):
 def test_cli_resolves_paths_relative_to_map_and_includes_nested_sections(files):
     result = run_map(files)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "3 个子过程，4 个输入，4 个输出" in result.stdout
+    assert result.stdout == "校验通过\n"
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -174,7 +175,7 @@ def test_cli_resolves_paths_relative_to_map_and_includes_nested_sections(files):
         ("| 输入 | 配置 | config |", "| 输入 | 临时量 | config |", "A0 多余的输入映射：临时量"),
         ("| 输入 | 配置 | config |", "| 输入 | 输入值 | config |", "A0 输入 输入值 重复映射"),
         ("| 输入 | 配置 | config |", "| 输入 | 配置 | |", "A0 输入 配置 的方案变量和代码变量"),
-        ("| 输入 | 配置 | config |", "| 输入 | 配置 | x |", "A0 输入 配置 → x：与 输入值"),
+        ("| 输入 | 配置 | config |", "| 输入 | 配置 | x |", "A0 输入 配置 → x：不匹配（与 输入值"),
         ("| 输出 | 有效性 | `return[1]` |", "| 输出 | 有效性 | return[0] |", "与 长度 → length"),
         ("| 输出 | 长度 | length |", "| 输出 | 长度 | return |", "与 长度 → return"),
         ("../src/实现.py::setup", "../src/./实现.py::update", "A2.1 与 A2 映射到同一函数"),
@@ -227,7 +228,8 @@ def test_cli_accepts_no_input_and_no_output_with_an_empty_mapping_table(files):
     replace(files["source"], 'result = {"ready": True}\n    return result', "pass")
     result = run_map(files)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "3 个输出" in result.stdout
+    assert result.stdout == "校验通过\n"
+    assert result.stderr == ""
 
 
 def test_cli_locates_native_definition_and_checks_its_own_symbols(files):
@@ -249,6 +251,8 @@ bool other() {
     replace(files["map"], "../src/实现.py::setup", "../src/impl.cu::setup")
     result = run_map(files)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "校验通过\n"
+    assert result.stderr == ""
 
     replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | unrelated |")
     result = run_map(files)
@@ -259,3 +263,127 @@ bool other() {
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "函数 setup 应有一个可定位的源码定义，找到 0 个" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "extra"),
+    [
+        ("*, config):", "*, config, trace=False):", "A0 输入 — → trace"),
+        ("return length, valid", "return length, valid, False", "A0 输出 — → return[2]"),
+        ('"ready": True', '"ready": True, "token": 42', "A2.1 输出 — → return.token"),
+        ("out[0] = value", "out[0] = value\n    return True", "A2 输出 — → return"),
+    ],
+)
+def test_cli_rejects_extra_source_ports(files, original, replacement, extra):
+    replace(files["source"], original, replacement)
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout == f"{extra}：额外源码端口（无有效方案映射）\n"
+    assert result.stderr == ""
+
+
+def test_cli_reports_only_missing_and_extra_ports_in_mixed_mapping(files):
+    replace(files["map"], "| 输入 | 配置 | config |\n", "")
+    replace(files["source"], "*, config):", "*, trace=False):")
+    replace(files["source"], "valid = bool(config)", "valid = bool(x)")
+    replace(files["source"], '"ready": True', '"ready": True, "token": 42')
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout == (
+        "A0 缺少输入映射：配置\n"
+        "A0 输入 — → trace：额外源码端口（无有效方案映射）\n"
+        "A2.1 输出 — → return.token：额外源码端口（无有效方案映射）\n"
+    )
+    assert result.stderr == ""
+
+
+def test_cli_whole_return_cannot_hide_multiple_fields(files):
+    replace(files["source"], '"ready": True', '"ready": True, "token": 42')
+    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "A2.1 输出 就绪 → return：不匹配" in result.stdout
+    assert "A2.1 输出 — → return.ready：额外源码端口" in result.stdout
+    assert "A2.1 输出 — → return.token：额外源码端口" in result.stdout
+
+
+def test_cli_unresolved_shape_fails_with_its_specific_reason(files):
+    replace(files["source"], 'result = {"ready": True}', "result = unknown()")
+    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "A2.1 输出 无法静态确认" in result.stdout
+    assert "A2.1 输出 就绪 → return：不匹配" in result.stdout
+    assert "A0" not in result.stdout
+    assert "A2 输出" not in result.stdout
+
+
+def test_cli_unresolved_direction_leaves_other_corresponding_ports_silent(files):
+    replace(files["source"], "*, config):", "*extra, config):")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout == "A0 输入 无法静态确认：Pipeline.run 的 *extra 没有固定调用接口\n"
+    assert result.stderr == ""
+
+
+def test_cli_continues_past_missing_section_unresolved_function_and_bad_row(files):
+    replace(files["map"], "| 输入 | 输入值 | `x` |", "| 输入 | 输入值 |")
+    replace(files["map"], "| 输入 | 配置 | config |", "| 输入 | 配置 | `range(return.nodes.shape[0])` |")
+    replace(files["map"], "::`update`", "::`missing`")
+    _, _, section = MAPPING.partition("## A2.1 Setup")
+    replace(files["map"], f"## A2.1 Setup{section}", "")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "A0 输入 输入值 → —：不匹配" in result.stdout
+    assert "应有三列" in result.stdout
+    assert "A0 输入 配置 → range(return.nodes.shape[0])：不匹配" in result.stdout
+    assert "A0 输出" not in result.stdout
+    assert "A2 输出 更新后缓冲区 → out：不匹配（函数未定位" in result.stdout
+    assert "缺少 A2.1 小节" in result.stdout
+    assert "A2.1 缺少输出映射：就绪" in result.stdout
+
+
+def test_cli_continues_after_malformed_proposal_variable_row(files):
+    replace(files["proposal"], "| 输入值 | x | 给定 |", "| 输入值 | x |")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout == "方案 A0 输入变量表 变量 '输入值' 所在行应有三列\n"
+    assert result.stderr == ""
+
+
+def test_cli_expanding_a_declared_input_reports_other_fields(files):
+    record = "from dataclasses import dataclass\n\n@dataclass\nclass Config:\n    enabled: bool\n    trace: bool\n\n"
+    replace(files["source"], "@unknown.decorator\nclass Pipeline", record + "@unknown.decorator\nclass Pipeline")
+    replace(files["source"], "*, config):", "*, config: Config):")
+    replace(files["map"], "| 输入 | 配置 | config |", "| 输入 | 配置 | config.enabled |")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout == "A0 输入 — → config.trace：额外源码端口（无有效方案映射）\n"
+    assert result.stderr == ""
+
+
+def test_cli_accepts_named_port_from_positional_record_constructor(files):
+    source = "from typing import NamedTuple\n\nclass Status(NamedTuple):\n    ready: bool\n\ndef setup():"
+    replace(files["source"], "def setup():", source)
+    replace(files["source"], 'result = {"ready": True}', "result = Status(True)")
+    result = run_map(files)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "校验通过\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("parameter", "message"),
+    [
+        ("int extra", "A2.1 输入 — → extra：额外源码端口"),
+        ("int *extra", "A2.1 输入 无法静态确认：无法枚举形参"),
+    ],
+)
+def test_cli_native_reports_extra_or_unverified_parameters(files, parameter, message):
+    native = files["source"].with_name("impl.cu")
+    native.write_text(f"bool setup({parameter}) {{ return true; }}\n", encoding="utf-8")
+    replace(files["map"], "../src/实现.py::setup", "../src/impl.cu::setup")
+    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+    result = run_map(files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert message in result.stdout

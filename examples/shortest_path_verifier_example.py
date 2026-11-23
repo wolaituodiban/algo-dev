@@ -7,7 +7,7 @@ def has_duplicate_prefix(path, index):
     return False
 
 
-def evaluate_path(graph, weights, path):
+def evaluate_path(graph: dict[int, set[int]], weights, path):
     """A0 EvaluatePath。顺序累加边权并检查前缀重复，返回长度、C1 判定和无候选标记。
 
     graph 按顶点存储出邻点集合。weights 将有向边映射到非负米值。
