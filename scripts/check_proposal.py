@@ -988,6 +988,8 @@ def resource_formula_problem(cell: str, variables: set[str]) -> str | None:
     match = re.fullmatch(r"\$([^$]+)\$", cell)
     if match is None:
         return "expected 0 or one $...$ formula"
+    if match.group(1).strip().isdecimal():
+        return "literal byte count"
     return math_expression_problem(match.group(1), variables)
 
 
@@ -1040,8 +1042,9 @@ def parse_resource_peak_table(
         for column in (2, 3):
             problem = resource_formula_problem(cells[column], variables)
             if problem:
+                code = "RESOURCE_LITERAL" if problem == "literal byte count" else "RESOURCE_SYMBOL"
                 issues.append(Issue(
-                    "RESOURCE_SYMBOL", line_offset + position, problem, section,
+                    code, line_offset + position, problem, section,
                 ))
         row_count += 1
         position += 1

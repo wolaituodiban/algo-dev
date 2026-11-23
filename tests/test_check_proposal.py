@@ -1012,6 +1012,28 @@ def test_resource_formulas_must_use_declared_variables(tmp_path, capsys):
     assert "RESOURCE_SYMBOL" in output
 
 
+def test_resource_extra_overhead_rejects_literal_byte_count(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
+        "| 返回输入（A0-L1） | $x$ | $8$ | $8x$ |",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_LITERAL" in output
+
+
+def test_resource_line_peak_rejects_literal_byte_count(tmp_path, capsys):
+    chapter = cuda_resource_chapter().replace(
+        "| 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |",
+        "| 返回输入（A0-L1） | $x$ | $8x$ | $16$ |",
+        1,
+    )
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "RESOURCE_LITERAL" in output
+
+
 def test_resource_formulas_accept_scale_symbols_from_semantics(tmp_path, capsys):
     input_table = VARIABLE_TABLE.replace("给定输入", "含$n$个元素", 1)
     chapter_five = CHAPTER_FIVE.replace(
