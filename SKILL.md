@@ -206,6 +206,9 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   再继续——禁止默默偏离、禁止将错就错、禁止边补上游边做本阶段。
 - **墓碑禁令**：不设"仲裁记录""修订记录"类章节；正文不写"原 XX 已废除/取代/退役"的对照表述——变更史实由 git 历史承载。
 - **落地格式一律 Markdown**，不产出 Word/PDF/飞书文档；文档修改一律用编辑类工具，禁 shell/python 内联改写。
+  问题文档与算法方案的表格可直接写 Unicode 数学记号；LaTeX 仅在目标
+  渲染器支持时使用。段落占位用引用块；尖括号占位只用于代码块或行内，
+  避免 HTML 吞字。
 - **每步呈报再进下一步**：设计选择、范围外机制、config 取值、任务书字面偏离，都须用户确认，不擅自决定。
 - **评审发现 ≠ 事实**：逐条独立核验后修复；主会话判"误报"也要存疑，有异议重新冷读。
 
@@ -233,13 +236,11 @@ tmp 归档/用户自改方案接手规则时，整份读。
 
 - `references/stage1-formalization.md`
 - `examples/shortest-path-formalization.md`（完整范例）
-- `references/shared-markdown-format.md`（横切）
 
 **S2 验证器方案**：
 
 - `references/stage-proposal.md`（公共要求、S2差异及证明义务硬门）
 - `examples/shortest-path-verifier-proposal.md`（完整范例）
-- `references/shared-markdown-format.md`（横切）
 
 **S3 验证器实现**：
 
@@ -249,7 +250,6 @@ tmp 归档/用户自改方案接手规则时，整份读。
 
 - `references/stage-proposal.md`（公共要求、S4差异及证明义务硬门）
 - `examples/sssp-workfront-sweep-proposal.md`（完整范例）
-- `references/shared-markdown-format.md`（横切）
 
 **S5 求解器实现**：
 
