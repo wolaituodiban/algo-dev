@@ -122,6 +122,23 @@ def valid_problem_references(segment: str, kind: str) -> bool:
     return True
 
 
+def valid_core_idea(segment: str) -> bool:
+    lines = segment.splitlines()
+    if not lines or lines[0].strip() != f"## {REQUIRED_CHAPTERS[1]}":
+        return False
+    paragraphs = []
+    current = []
+    for line in lines[1:]:
+        if line.strip():
+            current.append(line)
+        elif current:
+            paragraphs.append(current)
+            current = []
+    if current:
+        paragraphs.append(current)
+    return len(paragraphs) == 3
+
+
 def valid_final_table(segment: str) -> bool:
     lines = [line for line in segment.splitlines() if line.strip()]
     if len(lines) < 3 or lines[0].strip() != "## 7. 备选方案对比":
@@ -175,6 +192,10 @@ def check_file(path: Path) -> int:
         if not valid_problem_references(segments[1], kind):
             print(f"REFERENCES {path}: invalid chapter 1 reference lines")
             status = 1
+    has_chapter_two = len(ordered) > 1 and ordered[1].title == REQUIRED_CHAPTERS[1]
+    if len(segments) == 8 and has_chapter_two and not valid_core_idea(segments[2]):
+        print(f"CORE_IDEA {path}: chapter 2 must contain exactly three paragraphs")
+        status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
         status = 1

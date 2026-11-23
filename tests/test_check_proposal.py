@@ -16,15 +16,24 @@ MIDDLE_CHAPTERS = (
     "## 5. 工程化逻辑",
     "## 6. 正确性",
 )
+CORE_IDEA = "朴素主流程。\n朴素子流程。\n\n工程困难。\n\n工程主流程。\n工程子流程。"
 
 
-def proposal(title, references, before_chapter="", chapter_seven_extra=""):
+def proposal(
+    title,
+    references,
+    before_chapter="",
+    chapter_seven_extra="",
+    core_idea=CORE_IDEA,
+):
     lines = [title]
     if before_chapter:
         lines.extend(["", before_chapter])
     lines.extend(["", "## 1. 问题引用（契约）", "", *references, ""])
     for chapter in MIDDLE_CHAPTERS:
         lines.extend([chapter, ""])
+        if chapter == "## 2. 核心思想":
+            lines.extend([core_idea, ""])
     lines.extend([
         "## 7. 备选方案对比",
         "|方案|取舍|",
@@ -100,3 +109,25 @@ def test_solver_fourth_reference_fails(tmp_path, capsys):
     status, output = run_check(document, tmp_path, capsys)
     assert status == 1
     assert "REFERENCES" in output
+
+
+def test_chapter_two_with_two_paragraphs_fails(tmp_path, capsys):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        core_idea="第一段。\n\n第二段。",
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert "CORE_IDEA" in output
+
+
+def test_chapter_two_with_four_paragraphs_fails(tmp_path, capsys):
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        core_idea="第一段。\n\n第二段。\n\n第三段。\n\n第四段。",
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    assert "CORE_IDEA" in output
