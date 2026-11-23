@@ -612,3 +612,49 @@ def test_chapter_five_rejects_text_after_complexity_table(tmp_path, capsys):
     assert status == 1
     assert "SECTION" in output
     assert ": 5.0 " in output
+
+
+def chapter_five_with_local_symbol(table_title, symbol):
+    table = VARIABLE_TABLE.replace("$x$", f"${symbol}$")
+    return CHAPTER_FIVE.replace(
+        f"**{table_title}**\n\n{VARIABLE_TABLE}",
+        f"**{table_title}**\n\n{table}",
+        1,
+    )
+
+
+def test_chapter_five_rejects_intermediate_symbol_in_cost(tmp_path, capsys):
+    chapter = chapter_five_with_local_symbol("中间变量表", "z")
+    chapter = chapter.replace("$O(1)$", "$O(z)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "SECTION" in output
+
+
+def test_chapter_five_rejects_output_symbol_in_subtotal(tmp_path, capsys):
+    chapter = chapter_five_with_local_symbol("输出变量表", "z")
+    chapter = chapter.replace("平均：$O(1)$", "平均：$O(z)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "SECTION" in output
+
+
+def test_chapter_five_rejects_intermediate_symbol_in_frequency(tmp_path, capsys):
+    chapter = chapter_five_with_local_symbol("中间变量表", "z")
+    chapter = chapter.replace("每任务1次", "$z$次", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "SECTION" in output
+
+
+def test_chapter_five_accepts_symbol_from_input_semantics(tmp_path, capsys):
+    input_table = VARIABLE_TABLE.replace("给定输入", "含$n$个元素")
+    chapter = CHAPTER_FIVE.replace(
+        f"**输入变量表**\n\n{VARIABLE_TABLE}",
+        f"**输入变量表**\n\n{input_table}",
+        1,
+    )
+    chapter = chapter.replace("$O(1)$", "$O(n)$", 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")

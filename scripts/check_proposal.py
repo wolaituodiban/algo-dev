@@ -19,6 +19,7 @@ REQUIRED_CHAPTERS = (
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 LATEX_COMMAND = re.compile(r"\\([A-Za-z]+|.)")
+MATH_SPAN = re.compile(r"\$([^$]+)\$")
 IDENTIFIER = re.compile(r"[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*")
 LATEX_COMMANDS = {
     "left", "right", "cdot", "times", "frac", "sqrt", "log", "ln", "exp",
@@ -232,6 +233,13 @@ def valid_bound_cell(cell: str, symbols: set[str]) -> bool:
     )
 
 
+def valid_frequency_cell(cell: str, symbols: set[str]) -> bool:
+    return all(
+        valid_math_expression(expression, symbols)
+        for expression in MATH_SPAN.findall(cell)
+    )
+
+
 def parse_variable_table(
     lines: list[str],
     position: int,
@@ -258,6 +266,8 @@ def parse_variable_table(
             return None
         if symbols is not None:
             symbols.update(math_identifiers(cells[1]))
+            for expression in MATH_SPAN.findall(cells[2]):
+                symbols.update(math_identifiers(expression))
         row_count += 1
         position += 1
     return position if row_count else None
@@ -317,6 +327,8 @@ def parse_complexity_table(
             break
         if len(cells) != 5:
             return None
+        if not valid_frequency_cell(cells[2], symbols):
+            return None
         if not valid_cost_cell(cells[1], symbols):
             return None
         if not valid_bound_cell(cells[3], symbols):
@@ -357,10 +369,11 @@ def valid_algorithm_section(
         return False
     if introduction_line.startswith("**") and introduction_line.endswith("**"):
         return False
-    for title in ("输入变量表", "输出变量表", "中间变量表"):
+    for table_index, title in enumerate(("输入变量表", "输出变量表", "中间变量表")):
         if position >= len(lines) or lines[position].strip() != f"**{title}**":
             return False
-        table_end = parse_variable_table(lines, position + 1, symbols)
+        table_symbols = symbols if table_index == 0 else None
+        table_end = parse_variable_table(lines, position + 1, table_symbols)
         if table_end is None:
             return False
         position = skip_blank_lines(lines, table_end)
