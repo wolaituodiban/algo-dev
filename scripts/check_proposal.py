@@ -864,9 +864,9 @@ def parse_algorithm_list(value: str) -> list[str] | None:
 
 
 def variable_line_symbol(line: str) -> str | None:
-    content = line.strip()
-    if content.startswith("- "):
-        content = content[2:].strip()
+    if not line.startswith("    - "):
+        return None
+    content = line[6:]
     if "=" not in content:
         return None
     symbol, value = content.split("=", 1)
@@ -918,19 +918,19 @@ def touchstone_issues(
 ) -> tuple[int, list[Issue]]:
     issues = []
     line_offset = section.line
-    title = lines[start].strip()
-    if re.fullmatch(r"\*\*金\d+\*\*", title) is None:
+    title = lines[start]
+    if re.fullmatch(r"- \*\*金\d+\*\*", title) is None:
         issues.append(Issue("TOUCHSTONE_TITLE", line_offset + start, "expected 金n on one line", section))
-    position = skip_blank_lines(lines, start + 1)
-    if position >= len(lines) or not lines[position].strip().startswith("**杀伤**："):
+    position = start + 1
+    if position >= len(lines) or not lines[position].startswith("  - **杀伤**："):
         issues.append(Issue("TOUCHSTONE_KILL", line_offset + position, "missing 杀伤", section))
         return position, issues
-    position = skip_blank_lines(lines, position + 1)
+    position += 1
     expected_algorithms = None
-    if position >= len(lines) or not lines[position].strip().startswith("**期望**："):
+    if position >= len(lines) or not lines[position].startswith("  - **期望**："):
         issues.append(Issue("EXPECTED_HEADER", line_offset + position, "missing 期望", section))
         return position, issues
-    expected_algorithms = parse_algorithm_list(lines[position].strip().removeprefix("**期望**："))
+    expected_algorithms = parse_algorithm_list(lines[position].removeprefix("  - **期望**："))
     if expected_algorithms is None:
         issues.append(Issue("EXPECTED_HEADER", line_offset + position, "invalid A/P algorithm list", section))
     position += 1
@@ -940,16 +940,16 @@ def touchstone_issues(
         if not stripped:
             position += 1
             continue
-        if stripped.startswith("**输入**：") or re.match(r"(?:6\.\d+|\*\*金\d+)", stripped):
+        if lines[position].startswith("  - **输入**：") or re.match(r"(?:6\.\d+|- \*\*金\d+)", stripped):
             break
         expected_lines.append((line_offset + position, lines[position]))
         position += 1
     position = skip_blank_lines(lines, position)
     input_algorithms = None
-    if position >= len(lines) or not lines[position].strip().startswith("**输入**："):
+    if position >= len(lines) or not lines[position].startswith("  - **输入**："):
         issues.append(Issue("INPUT_HEADER", line_offset + position, "missing 输入", section))
         return position, issues
-    input_algorithms = parse_algorithm_list(lines[position].strip().removeprefix("**输入**："))
+    input_algorithms = parse_algorithm_list(lines[position].removeprefix("  - **输入**："))
     if input_algorithms is None:
         issues.append(Issue("INPUT_HEADER", line_offset + position, "invalid A/P algorithm list", section))
     position += 1
@@ -959,7 +959,7 @@ def touchstone_issues(
         if not stripped:
             position += 1
             continue
-        if re.match(r"(?:6\.\d+|\*\*金\d+)", stripped):
+        if re.match(r"(?:6\.\d+|- \*\*金\d+)", stripped):
             break
         input_lines.append((line_offset + position, lines[position]))
         position += 1
@@ -1112,23 +1112,23 @@ def resource_touchstone_issues(
 ) -> tuple[int, list[Issue]]:
     issues = []
     line_offset = section.line
-    if re.fullmatch(r"\*\*金\d+\*\*", lines[start].strip()) is None:
+    if re.fullmatch(r"- \*\*金\d+\*\*", lines[start]) is None:
         issues.append(Issue(
             "RESOURCE_ORDER", line_offset + start, "expected 金n", section,
         ))
-    position = skip_blank_lines(lines, start + 1)
-    if position >= len(lines) or not lines[position].strip().startswith("**杀伤**："):
+    position = start + 1
+    if position >= len(lines) or not lines[position].startswith("  - **杀伤**："):
         issues.append(Issue(
             "TOUCHSTONE_KILL", line_offset + position, "missing 杀伤", section,
         ))
         return position, issues
-    position = skip_blank_lines(lines, position + 1)
-    if position >= len(lines) or not lines[position].strip().startswith("**期望**："):
+    position += 1
+    if position >= len(lines) or not lines[position].startswith("  - **期望**："):
         issues.append(Issue(
             "RESOURCE_EXPECTED", line_offset + position, "missing 期望", section,
         ))
         return position, issues
-    expected = lines[position].strip().removeprefix("**期望**：")
+    expected = lines[position].removeprefix("  - **期望**：")
     if kind in {"minimum", "target"} and re.search(r"R=\d+字节", expected) is None:
         issues.append(Issue(
             "RESOURCE_EXPECTED", line_offset + position,
@@ -1144,10 +1144,10 @@ def resource_touchstone_issues(
             "RESOURCE_EXPECTED", line_offset + position,
             "expected an integer triple", section,
         ))
-    position = skip_blank_lines(lines, position + 1)
+    position += 1
     input_algorithms = None
-    if position < len(lines) and lines[position].strip().startswith("**输入**："):
-        value = lines[position].strip().removeprefix("**输入**：")
+    if position < len(lines) and lines[position].startswith("  - **输入**："):
+        value = lines[position].removeprefix("  - **输入**：")
         input_algorithms = parse_algorithm_list(value)
     if input_algorithms != [algorithm]:
         issues.append(Issue(
@@ -1158,7 +1158,7 @@ def resource_touchstone_issues(
     input_lines = []
     while position < len(lines):
         stripped = lines[position].strip()
-        if re.match(r"\*\*金\d+", stripped):
+        if re.match(r"- \*\*金\d+", stripped):
             break
         cells = table_cells(stripped)
         if cells and cells[0] == "操作（来源行）":
@@ -1235,7 +1235,7 @@ def resource_issues(
         issues.extend(proof_paragraph_issues(lines, start + 1, len(lines), section))
         for position in range(start + 1, len(lines)):
             stripped = lines[position].strip()
-            if stripped.startswith("|") or re.match(r"\*\*金\d+", stripped):
+            if stripped.startswith("|") or re.match(r"- \*\*金\d+", stripped):
                 issues.append(Issue(
                     "RESOURCE_NA", section.line + position,
                     "N/A resource block cannot contain tables or touchstones", section,
@@ -1243,7 +1243,7 @@ def resource_issues(
         return issues
     position = start + 1
     while position < len(lines) and not lines[position].lstrip().startswith("|"):
-        if re.match(r"\*\*金\d+", lines[position].strip()):
+        if re.match(r"- \*\*金\d+", lines[position].strip()):
             return [Issue(
                 "RESOURCE_ORDER", section.line + position,
                 "resource proof must precede all resource touchstones", section,
@@ -1265,7 +1265,7 @@ def resource_issues(
         for kind in ("minimum", "target", "compute"):
             position = skip_blank_lines(lines, position)
             if position >= len(lines) or re.fullmatch(
-                r"\*\*金\d+\*\*", lines[position].strip(),
+                r"- \*\*金\d+\*\*", lines[position],
             ) is None:
                 issues.append(Issue(
                     "RESOURCE_ORDER", section.line + position,
@@ -1348,7 +1348,7 @@ def correctness_issues(
                 in_proposition = True
                 position += 1
                 continue
-            if re.match(r"^\*\*金\d+", stripped):
+            if re.match(r"^- \*\*金\d+", section_lines[position]):
                 in_proposition = False
                 position, touch_issues = touchstone_issues(section_lines, position, section, io_maps)
                 issues.extend(touch_issues)

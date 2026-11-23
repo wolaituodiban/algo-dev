@@ -866,12 +866,12 @@ def test_chapter_five_rejects_content_between_title_and_table(tmp_path, capsys):
 
 
 def expanded_touchstone():
-    return """**金1**
-**杀伤**：漏返回输入。
-**期望**：A0
-$x$=输入值
-**输入**：A0
-$x$=输入值"""
+    return """- **金1**
+  - **杀伤**：漏返回输入。
+  - **期望**：A0
+    - $x$=输入值
+  - **输入**：A0
+    - $x$=输入值"""
 
 
 def test_chapter_six_accepts_expanded_touchstone(tmp_path, capsys):
@@ -879,6 +879,43 @@ def test_chapter_six_accepts_expanded_touchstone(tmp_path, capsys):
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
     assert status == 0
     assert output.startswith("OK ")
+
+
+def test_chapter_six_rejects_flat_touchstone(tmp_path, capsys):
+    flat = """**金1**
+**杀伤**：漏返回输入。
+**期望**：A0
+$x$=输入值
+**输入**：A0
+$x$=输入值"""
+    chapter = CHAPTER_SIX.replace("6.02", flat + "\n\n6.02", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
+def test_chapter_six_rejects_indented_touchstone_title(tmp_path, capsys):
+    gold = expanded_touchstone().replace("- **金1**", "  - **金1**", 1)
+    chapter = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "CHAPTER_SIX_CONTENT" in output
+
+
+def test_chapter_six_rejects_misindented_touchstone_field(tmp_path, capsys):
+    gold = expanded_touchstone().replace("  - **期望**", "    - **期望**", 1)
+    chapter = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "EXPECTED_HEADER" in output
+
+
+def test_chapter_six_rejects_misindented_touchstone_variable(tmp_path, capsys):
+    gold = expanded_touchstone().replace("    - $x$=输入值", "      - $x$=输入值", 1)
+    chapter = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
+    status, output = run_chapter_six_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "EXPECTED_OUTPUT" in output
 
 
 def test_chapter_six_rejects_extra_prose(tmp_path, capsys):
@@ -898,7 +935,7 @@ def test_chapter_six_rejects_touchstone_title_suffix(tmp_path, capsys):
 
 def test_chapter_six_requires_input_and_output_lines(tmp_path, capsys):
     chapter = CHAPTER_SIX.replace("6.02", expanded_touchstone() + "\n\n6.02", 1)
-    chapter = chapter.replace("$x$=输入值\n", "", 2)
+    chapter = chapter.replace("    - $x$=输入值\n", "", 2)
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "EXPECTED_OUTPUT" in output
@@ -945,23 +982,23 @@ def cuda_resource_chapter():
 |---|---|---|---|
 | 返回输入（A0-L1） | $x$ | $8x$ | $8x$ |
 
-**金1**
-**杀伤**：漏算最小输入。
-**期望**：R=8字节
-**输入**：A0
-$x$=1
+- **金1**
+  - **杀伤**：漏算最小输入。
+  - **期望**：R=8字节
+  - **输入**：A0
+    - $x$=1
 
-**金2**
-**杀伤**：漏算目标输入。
-**期望**：R=16字节；error={CUDA错误2}
-**输入**：A0
-$x$=2
+- **金2**
+  - **杀伤**：漏算目标输入。
+  - **期望**：R=16字节；error={CUDA错误2}
+  - **输入**：A0
+    - $x$=2
 
-**金3**
-**杀伤**：漏算或重复计算。
-**期望**：(1,2,3)
-**输入**：A0
-$x$=1
+- **金3**
+  - **杀伤**：漏算或重复计算。
+  - **期望**：(1,2,3)
+  - **输入**：A0
+    - $x$=1
 
 | 操作（来源行） | 详细计算 | 汇总 |
 |---|---|---|
@@ -1078,10 +1115,10 @@ def test_resource_formulas_accept_scale_symbols_from_semantics(tmp_path, capsys)
 
 def test_resource_touchstones_follow_required_order(tmp_path, capsys):
     chapter = cuda_resource_chapter()
-    start = chapter.index("**金2**")
-    end = chapter.index("**金3**")
+    start = chapter.index("- **金2**")
+    end = chapter.index("- **金3**")
     chapter = chapter[:start] + chapter[end:]
-    chapter = chapter.replace("**金3**", "**金2**", 1)
+    chapter = chapter.replace("- **金3**", "- **金2**", 1)
     status, output = run_chapter_six_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "RESOURCE_ORDER" in output
@@ -1090,7 +1127,7 @@ def test_resource_touchstones_follow_required_order(tmp_path, capsys):
 def test_resource_peak_table_precedes_all_resource_touchstones(tmp_path, capsys):
     chapter = cuda_resource_chapter().replace(
         "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |",
-        "**金0**\n**杀伤**：错位。\n**期望**：R=0字节\n**输入**：A0\n$x$=0\n\n"
+        "- **金0**\n  - **杀伤**：错位。\n  - **期望**：R=0字节\n  - **输入**：A0\n    - $x$=0\n\n"
         "| 操作（来源行） | 存活字段列表 | 额外开销 | 行内峰值 |",
         1,
     )
@@ -1189,8 +1226,11 @@ def test_chapter_six_accepts_unicode_greek_equivalent(tmp_path, capsys):
         1,
     )
     chapter_five = chapter_five.replace("1  return x", "1  return ε", 1)
-    gold = expanded_touchstone().replace("$x$=输入值\n**输入**", "$x$=输入值\n**输入**")
-    gold = gold.replace("**输入**：A0\n$x$=输入值", "**输入**：A0\nε=0.1")
+    gold = expanded_touchstone().replace(
+        "**输入**：A0\n    - $x$=输入值",
+        "**输入**：A0\n    - ε=0.1",
+        1,
+    )
     chapter_six = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
     document = proposal(
         SOLVER_TITLE,
@@ -1213,8 +1253,16 @@ def test_chapter_six_uses_naive_subsection_number_for_io(tmp_path, capsys):
     chapter_four = first + "\n\n" + second
     gold = expanded_touchstone().replace("A0", "P1/A0")
     gold = gold.replace("$x$=输入值", "$z$=输入值", 1)
-    gold = gold.replace("$z$=输入值\n**输入**", "$z$=输入值\n$x$=输入值\n**输入**", 1)
-    gold = gold.replace("**输入**：P1/A0\n$x$=输入值", "**输入**：P1/A0\n$z$=输入值\n$x$=输入值", 1)
+    gold = gold.replace(
+        "$z$=输入值\n  - **输入**",
+        "$z$=输入值\n    - $x$=输入值\n  - **输入**",
+        1,
+    )
+    gold = gold.replace(
+        "**输入**：P1/A0\n    - $x$=输入值",
+        "**输入**：P1/A0\n    - $z$=输入值\n    - $x$=输入值",
+        1,
+    )
     chapter_six = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
     document = proposal(
         SOLVER_TITLE,
