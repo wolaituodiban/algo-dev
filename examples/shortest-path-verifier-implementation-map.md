@@ -4,7 +4,7 @@
 
 ## A0 EvaluatePath
 
-函数：`../scripts/shortest_path_verifier_example.py::evaluate_path`
+函数：`shortest_path_verifier_example.py::evaluate_path`
 
 | 方向 | 方案变量 | 代码变量 |
 |---|---|---|
@@ -17,7 +17,7 @@
 
 ## A1 HasDuplicatePrefix
 
-函数：`../scripts/shortest_path_verifier_example.py::has_duplicate_prefix`
+函数：`shortest_path_verifier_example.py::has_duplicate_prefix`
 
 | 方向 | 方案变量 | 代码变量 |
 |---|---|---|
