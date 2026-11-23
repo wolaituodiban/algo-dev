@@ -696,7 +696,8 @@ def algorithm_io_maps(
                 else len(lines) + 1
             )
             section_lines = lines[section.line - 1:end - 1]
-            maps[f"{prefix}{expected}"] = {
+            number = expected if prefix == "A" else expected + 1
+            maps[f"{prefix}{number}"] = {
                 "input": variable_table_symbols(section_lines, "输入变量表"),
                 "output": variable_table_symbols(section_lines, "输出变量表"),
             }
@@ -741,6 +742,19 @@ def compare_variable_lines(
     for line, content in variable_lines[len(symbols):]:
         issues.append(Issue(code, line, f"unexpected variable line: {content.strip()}", section))
     return issues
+
+
+def joined_symbols(
+    algorithms: list[str],
+    io_maps: dict[str, dict[str, list[str]]],
+    kind: str,
+) -> list[str]:
+    symbols = []
+    for name in algorithms:
+        for symbol in io_maps[name][kind]:
+            if symbol not in symbols:
+                symbols.append(symbol)
+    return symbols
 
 
 def touchstone_issues(
@@ -807,10 +821,10 @@ def touchstone_issues(
     for name in unknown:
         issues.append(Issue("ALGORITHM", line_offset + start, f"unknown algorithm: {name}", section))
     if expected_algorithms is not None and not unknown:
-        symbols = [symbol for name in expected_algorithms for symbol in io_maps[name]["output"]]
+        symbols = joined_symbols(expected_algorithms, io_maps, "output")
         issues.extend(compare_variable_lines(expected_lines, symbols, "EXPECTED_OUTPUT", section))
     if input_algorithms is not None and not unknown:
-        symbols = [symbol for name in input_algorithms for symbol in io_maps[name]["input"]]
+        symbols = joined_symbols(input_algorithms, io_maps, "input")
         issues.extend(compare_variable_lines(input_lines, symbols, "INPUT", section))
     return position, issues
 

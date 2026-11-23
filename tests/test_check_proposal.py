@@ -858,3 +858,27 @@ def test_chapter_six_accepts_unicode_greek_equivalent(tmp_path, capsys):
     status, output = run_check(document, tmp_path, capsys)
     assert status == 0
     assert output.startswith("OK ")
+
+
+def test_chapter_six_uses_naive_subsection_number_for_io(tmp_path, capsys):
+    first = CHAPTER_FOUR.replace("$x$", "$z$")
+    second = CHAPTER_FOUR.replace("### 4.1", "### 4.2", 1).replace(
+        "Algorithm P1:",
+        "Algorithm P2:",
+        1,
+    )
+    chapter_four = first + "\n\n" + second
+    gold = expanded_touchstone().replace("A0", "P1/A0")
+    gold = gold.replace("$x$=输入值", "$z$=输入值", 1)
+    gold = gold.replace("$z$=输入值\n**输入**", "$z$=输入值\n$x$=输入值\n**输入**", 1)
+    gold = gold.replace("**输入**：P1/A0\n$x$=输入值", "**输入**：P1/A0\n$z$=输入值\n$x$=输入值", 1)
+    chapter_six = CHAPTER_SIX.replace("6.02", gold + "\n\n6.02", 1)
+    document = proposal(
+        SOLVER_TITLE,
+        SOLVER_REFERENCES,
+        chapter_four=chapter_four,
+        chapter_six=chapter_six,
+    )
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 0
+    assert output.startswith("OK ")
