@@ -17,10 +17,10 @@
 
 | 试金石 | 单元测试 |
 |---|---|
-| 金1 | `../verifier/tests/shortest_path_verifier_example/test_evaluate_path.py::test_t1_path_length` |
-| 金2 | `../verifier/tests/shortest_path_verifier_example/test_evaluate_path.py::test_t2_single_vertex` |
-| 金3 | `../verifier/tests/shortest_path_verifier_example/test_evaluate_path.py::test_t3_repeated_vertex` |
-| 金4 | `../verifier/tests/shortest_path_verifier_example/test_evaluate_path.py::test_t4_empty_path` |
+| 金1 | `../tests/verifier/shortest_path_verifier_example/test_evaluate_path.py::test_t1_path_length` |
+| 金2 | `../tests/verifier/shortest_path_verifier_example/test_evaluate_path.py::test_t2_single_vertex` |
+| 金3 | `../tests/verifier/shortest_path_verifier_example/test_evaluate_path.py::test_t3_repeated_vertex` |
+| 金4 | `../tests/verifier/shortest_path_verifier_example/test_evaluate_path.py::test_t4_empty_path` |
 
 ## A1 HasDuplicatePrefix
 
@@ -34,5 +34,5 @@
 
 | 试金石 | 单元测试 |
 |---|---|
-| 金5 | `../verifier/tests/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t5_repeated_prefix` |
-| 金6 | `../verifier/tests/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t6_empty_prefix` |
+| 金5 | `../tests/verifier/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t5_repeated_prefix` |
+| 金6 | `../tests/verifier/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t6_empty_prefix` |
