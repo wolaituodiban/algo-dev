@@ -1,10 +1,12 @@
 def has_duplicate_prefix(path, index):
     """A1 HasDuplicatePrefix。按顺序扫描整数顶点序列中 index 之前的位置，返回是否出现当前顶点。"""
+    duplicate = False
     vertex = path[index]
     for previous in range(index):
         if path[previous] == vertex:
-            return True
-    return False
+            duplicate = True
+            return duplicate
+    return duplicate
 
 
 def evaluate_path(graph: dict[int, set[int]], weights, path):
@@ -13,8 +15,9 @@ def evaluate_path(graph: dict[int, set[int]], weights, path):
     graph 按顶点存储出邻点集合。weights 将有向边映射到非负米值。
     path 是整数顶点序列。无候选时长度为 None。
     """
-    if not path:
-        return None, False, True
+    no_candidate = not path
+    if no_candidate:
+        return None, False, no_candidate
 
     length = 0
     duplicate = False
@@ -28,4 +31,4 @@ def evaluate_path(graph: dict[int, set[int]], weights, path):
     if path[last_index] not in graph:
         raise ValueError(f"图中不存在顶点 {path[last_index]}")
     duplicate = duplicate or has_duplicate_prefix(path, last_index)
-    return length, not duplicate, False
+    return length, not duplicate, no_candidate
