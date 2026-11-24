@@ -53,14 +53,6 @@ READ_ONLY_BUILTINS = SCALARS | {
 READ_ONLY_METHODS = {
     "dict-data": {"get", "keys", "values", "items", "copy"},
     "list-data": {"count", "index", "copy"},
-    "tuple-data": {"count", "index"},
-    "set-data": {"copy", "issubset", "issuperset", "isdisjoint"},
-    "tensor-data": {"clone", "detach", "to", "tolist", "cpu", "numpy", "contiguous", "reshape", "flatten"},
-    "ndarray-data": {"copy", "tolist", "reshape", "flatten"},
-}
-MUTABLE = {
-    "unknown", "opaque", "dynamic", "list-data", "dict-data", "set-data",
-    "tensor-data", "ndarray-data", "bytearray-data", "protocol-data", "record",
 }
 COLLECTIONS = {
     "list": "list-data", "List": "list-data",
@@ -361,10 +353,9 @@ class Interface:
         self.sources = sources
         self.source = sources.source
         self.returns: list[tuple[int, Shape]] = []
-        self.writes: set[Position] = set()
         self.reads: dict[Position, set[str]] = {}
         self.input_unknown: set[Position] = set()
-        self.output_unknown: set[int] = set()
+        self.unresolved_returns: set[int] = set()
 
     def _call(self, node: ast.Call, env: dict[str, Value]) -> Shape:
         name = _name(node.func)
@@ -492,11 +483,22 @@ class Interface:
             return DYNAMIC
         return _structured("list", enumerate(elements))
 
-    def observe_escape(self, node: ast.Call, env: dict[str, Value]) -> None:
+    def observe_local_layouts(self, node: ast.Call, env: dict[str, Value]) -> None:
+        """Track whether a call can change the field layout of a locally built result."""
+        arguments = [*node.args, *(item.value for item in node.keywords)]
+        if isinstance(node.func, ast.Attribute):
+            arguments.append(node.func.value)
+        local_results = []
+        for argument in arguments:
+            subject = argument.value if isinstance(argument, ast.Starred) else argument
+            value = self.value(subject, env)
+            if not value.origin and value.shape.kind in {"list", "dict", "record"}:
+                local_results.append(subject)
+        if not local_results:
+            return
         name = _name(node.func)
         if _builtin(self.source, name, env) in READ_ONLY_BUILTINS | {"setattr", "delattr", "vars"}:
             return
-        arguments = [*node.args, *(item.value for item in node.keywords)]
         if name.split(".", 1)[0] not in env and (known := self.sources.symbol(self.source, name)):
             owner, definition = known
             if isinstance(definition, FUNCTIONS) and _read_only_function(owner, definition):
@@ -509,14 +511,8 @@ class Interface:
                 return
             if node.func.attr in MUTATORS.get(container_kind, ()):
                 return
-            arguments.append(node.func.value)
-        for argument in arguments:
-            subject = argument.value if isinstance(argument, ast.Starred) else argument
-            value = self.value(subject, env)
-            if len(value.origin) == 1 and value.shape.kind.removeprefix("optional-") in MUTABLE:
-                self.output_unknown.add(node.lineno)
-            if not value.origin and value.shape.kind in {"list", "dict", "record"}:
-                self.replace_shape(subject, DYNAMIC, env)
+        for subject in local_results:
+            self.replace_shape(subject, DYNAMIC, env)
 
     def observe(self, expression: ast.AST, env: dict[str, Value]) -> None:
         nodes = [expression, *_local_nodes(expression)]
@@ -528,27 +524,20 @@ class Interface:
                     self.reads.setdefault(parent, set()).add(node.attr)
             if not isinstance(node, ast.Call):
                 continue
-            self.observe_escape(node, env)
+            self.observe_local_layouts(node, env)
             if isinstance(node.func, ast.Attribute):
                 target = self.value(node.func.value, env)
                 kind = target.shape.kind.removeprefix("optional-")
-                if target.origin and node.func.attr in MUTATORS.get(kind, ()):
-                    self.writes.add(target.origin)
                 if kind in {"list", "dict"} and node.func.attr in MUTATORS[f"{kind}-data"]:
                     self.replace_shape(node.func.value, self.mutate_literal(node, target.shape, env), env)
             builtin = _builtin(self.source, _name(node.func), env)
-            if builtin in {"getattr", "setattr", "delattr", "vars"} and node.args:
+            if builtin in {"getattr", "vars"} and node.args:
                 parent = self.value(node.args[0], env).origin
                 if not parent:
                     continue
                 attr = node.args[1] if len(node.args) > 1 else None
                 if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
-                    if builtin == "getattr":
-                        self.reads.setdefault(parent, set()).add(attr.value)
-                    else:
-                        self.writes.add((*parent, attr.value))
-                elif builtin in {"setattr", "delattr"}:
-                    self.output_unknown.add(node.lineno)
+                    self.reads.setdefault(parent, set()).add(attr.value)
                 else:
                     self.input_unknown.add(parent)
 
@@ -560,8 +549,7 @@ class Interface:
                 self.assign(item, Value(value.shape.child(i)), env)
         elif isinstance(target, (ast.Attribute, ast.Subscript)):
             self.observe(target, env)
-            if origin := self.value(target, env).origin:
-                self.writes.add(origin)
+            if self.value(target, env).origin:
                 return
             shape = self.value(target.value, env).shape
             if shape.kind not in {"dict", "list", "record"}:
@@ -621,8 +609,7 @@ class Interface:
                 continue
             if isinstance(statement, (ast.Try, ast.TryStar, ast.Match)):
                 # General exception and pattern control flow can change reaching definitions.
-                # Retain visible returns/writes but fail closed on this unsupported flow.
-                self.output_unknown.add(statement.lineno)
+                self.unresolved_returns.add(statement.lineno)
                 for child in ast.iter_child_nodes(statement):
                     if isinstance(child, ast.stmt):
                         self.suite([child], env)
@@ -644,8 +631,6 @@ class Interface:
             elif isinstance(statement, ast.AugAssign):
                 if isinstance(statement.target, ast.Name):
                     prior = env.get(statement.target.id, Value())
-                    if prior.origin and prior.shape.kind in MUTATORS:
-                        self.writes.add(prior.origin)
                     if prior.shape.kind not in MUTATORS:
                         env[statement.target.id] = Value(prior.shape)
                 else:
@@ -744,7 +729,6 @@ def python_inventory(
         ports["输出"].update(layout)
     if layouts and any(layout != layouts[0] for layout in layouts[1:]):
         errors["输出"].append(f"{function} 的正常返回分支端口结构不一致")
-    for line in sorted(interface.output_unknown):
-        errors["输出"].append(f"第 {line} 行存在无法静态枚举的输出或写回")
-    ports["输出"].update(interface.writes)
+    for line in sorted(interface.unresolved_returns):
+        errors["输出"].append(f"第 {line} 行的控制流使返回结构无法静态确定")
     return ports, {direction: list(dict.fromkeys(details)) for direction, details in errors.items()}

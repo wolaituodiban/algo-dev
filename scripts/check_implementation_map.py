@@ -448,7 +448,6 @@ def native_interface(source_path: Path, source: str, function: str) -> SourceInt
                 ports["输入"].add((match.group(1),))
             else:
                 unresolved["输入"].append(f"无法枚举形参 {parameter.strip()!r}")
-                unresolved["输出"].append(f"无法确认形参 {parameter.strip()!r} 是否写回")
     return_type = re.sub(r"\b(?:static|inline|constexpr|const|__global__|__host__|__device__)\b\s*", "", prefix)
     values = [value.strip() for value in re.findall(r"\breturn\b\s*([^;]*);", body)]
     if re.fullmatch(NATIVE_SCALAR, return_type) and values and all(values):

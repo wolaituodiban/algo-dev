@@ -203,8 +203,8 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 
 |变量|符号|CPU对象属性|GPU张量形状|语义|
 |---|---|---|---|---|
-|距离|d||$(\lvert V\rvert,)$|原地降距，同距保持|
-|父指针|parent||$(\lvert V\rvert,)$|随降距原地更新，同距保持|
+|距离|d||$(\lvert V\rvert,)$|松弛后的距离，同距保持|
+|父指针|parent||$(\lvert V\rvert,)$|距离严格减小时对应的父指针，同距保持|
 
 **中间变量表**
 
@@ -222,7 +222,7 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 ```text
 Algorithm A1: RelaxFrontier(G, d, parent, F)   Called by: A0-L9
 输入: CSR 图 G（行偏移/列/权重）; 距离数组 d; 父指针 parent; 前沿表 F
-输出: 下轮前沿顶点表（已去重）; d 与 parent 原地更新
+输出: 下轮前沿顶点表（已去重）、松弛后的距离 d 和父指针 parent
 
 1  mark ← (false)_{v ∈ V}; nextF ← ReserveVertexBuffer(|V|)
 2  for each u ∈ F in parallel do

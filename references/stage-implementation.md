@@ -81,7 +81,7 @@
    - [方案实现映射](../examples/shortest-path-verifier-implementation-map.md)文首写 `方案：相对路径`。第五章每个 A 框单列一节（如 `## A0 EvaluatePath`），
      节内写 `函数：相对源码路径::限定函数名`，路径均相对于映射文档。全文仅含标题、方案和函数路径、映射表及空行。
      用 `方向 | 方案变量 | 代码变量` 三列表逐项登记输入、输出。方案变量照录“变量”列，
-     代码变量填形参、写回变量或返回位置（如 `return[0]`）。运行 `python scripts/check_implementation_map.py <映射.md>` 双向核对方案与实现。
+     代码变量填对应的接口位置（如 `config.width`、`return[0]`）。运行 `python scripts/check_implementation_map.py <映射.md>` 双向核对方案与实现。
      有差异时，stdout 只列遗漏、多余、重复、位置不符或无法确认的项，退出 1。全部匹配时只输出一行“校验通过”，退出 0。
    - Python单元测试顶层目录镜像源代码目录结构；每个源代码`.py`文件
      对应一个同名测试文件夹，每个函数或类对应该文件夹内一个
@@ -358,7 +358,7 @@ def relax_edges(row_off_ptr, col_ptr, w_ptr, f_ptr, d_ptr,
     方案锚点: Algorithm A1 RelaxFrontier；上界不变量
     d ≥ δ（方案 6.11——原子最小值只降不漏）。
     输入: CSR 行偏移/列/权重；前沿顶点表；当前 d、parent
-    输出: 原地更新的 d、parent；下轮前沿标记位图 nextf
+    输出: 松弛后的距离 d、父指针 parent 和下轮前沿标记位图 nextf
     主要逻辑: 一线程一前沿顶点，展开 CSR 邻接段逐边比较，
     距离与父节点作为同一记录原子更新，严格降距才标记 nextf。
     """

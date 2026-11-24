@@ -74,8 +74,7 @@ def test_untyped_field_selection_uses_reads_instead_of_the_requested_names(tmp_p
         """, inputs={("config", "alpha"), ("config", "fiction")},
     )
     assert ports["输入"] == {("config", "alpha"), ("config", "beta")}
-    assert not errors["输入"]
-    assert errors["输出"]  # An opaque method may mutate config.
+    assert not any(errors.values())
 
 
 def test_dynamic_field_read_blocks_a_complete_split(tmp_path):
@@ -107,7 +106,7 @@ def test_receivers_follow_method_declarations(tmp_path):
         return self
     """
     ports, errors = inventory(tmp_path, src, function="Worker.f")
-    assert ports == {"输入": {("value",)}, "输出": {("self", "out")}}
+    assert ports == {"输入": {("value",)}, "输出": set()}
     assert not any(errors.values())
     assert inventory(tmp_path, src, function="Worker.g")[0]["输入"] == {("self",), ("value",)}
     assert inventory(tmp_path, src, function="Worker.h")[0]["输入"] == {("value",)}
@@ -157,25 +156,19 @@ def test_variadics_are_unresolved_and_homogeneous_tuple_is_one_value(tmp_path):
     assert not errors["输出"]
 
 
-def test_definite_mutation_and_no_phantom_output_for_calls(tmp_path):
+def test_explicit_result_ports_are_independent_of_tensor_operations(tmp_path):
     ports, errors = inventory(
         tmp_path, """
-        from dataclasses import dataclass
+        import torch
 
-        @dataclass
-        class Record:
-            status: bool
-            notes: list[str]
-
-        def f(out, item, data: Record, read_only):
-            alias = out
-            alias[0] = item
-            data.status = True
-            data.notes.append("updated")
-            len(read_only)
+        def f(buffer: torch.Tensor) -> tuple[int, bool]:
+            count = buffer.numel()
+            prepare(buffer)
+            buffer[0] = count
+            return count, True
         """,
     )
-    assert ports["输出"] == {("out",), ("data", "status"), ("data", "notes")}
+    assert ports == {"输入": {("buffer",)}, "输出": {("return", 0), ("return", 1)}}
     assert not any(errors.values())
 
 
@@ -260,27 +253,6 @@ def test_callee_must_supply_evidence_for_structured_result(tmp_path):
     assert errors["输出"]
 
 
-def test_opaque_call_with_direct_mutable_parameter_has_unknown_writeback(tmp_path):
-    ports, errors = inventory(tmp_path, """
-        def f(buf, count: int):
-            alias = buf
-            external(alias)
-            external(count)
-        """,
-    )
-    assert ports["输出"] == set()
-    assert len(errors["输出"]) == 1
-    assert "写回" in errors["输出"][0]
-
-
-@pytest.mark.parametrize("body", ["out.append(1)", "out[0] = 1"])
-def test_local_mutating_helper_may_write_back_to_a_parameter(tmp_path, body):
-    source = f"def alter(out):\n    {body}\n\ndef f(out):\n    alter(out)"
-    ports, errors = inventory(tmp_path, source)
-    assert ports["输出"] == set()
-    assert errors["输出"]
-
-
 def test_local_mutating_helper_invalidates_literal_output(tmp_path):
     ports, errors = inventory(tmp_path, """
         def alter(result):
@@ -296,33 +268,19 @@ def test_local_mutating_helper_invalidates_literal_output(tmp_path):
     assert errors["输出"]
 
 
-def test_container_method_read_only_evidence_depends_on_the_receiver(tmp_path):
-    source = """
-    class Custom:
-        def get(self, key):
-            self.changed = True
-
-    def typed_builtin(mapping: dict[str, int]):
-        mapping.get("a")
-
-    def user_method(mapping: Custom):
-        mapping.get("a")
-    """
-    assert not inventory(tmp_path, source, function="typed_builtin")[1]["输出"]
-    assert inventory(tmp_path, source, function="user_method")[1]["输出"]
-
-
-def test_trivial_local_scan_is_read_only(tmp_path):
+def test_local_scan_preserves_returned_dictionary_fields(tmp_path):
     ports, errors = inventory(tmp_path, """
-        def search(path, target):
-            for index in range(len(path)):
-                if path[index] == target:
+        def search(record, target):
+            for key in record:
+                if record[key] == target:
                     return True
             return False
 
-        def f(path, target):
-            search(path, target)
+        def f(target):
+            result = {"value": target}
+            search(result, target)
+            return result
         """,
     )
-    assert ports["输出"] == set()
+    assert ports["输出"] == {("return", "value")}
     assert not errors["输出"]

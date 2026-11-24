@@ -53,7 +53,7 @@ Algorithm A0: Run(x, cfg)
 
 | 变量 | 符号 | CPU对象属性 | GPU张量形状 | 语义 |
 |---|---|---|---|---|
-| 更新后缓冲区 | out | | | 写回 |
+| 结果 | out | | | 计算结果 |
 
 #### 5.2.1 Setup（A2.1）
 
@@ -94,7 +94,7 @@ MAPPING = """# 示例方案实现映射
 |---|---|---|
 | 输入 | 缓冲区 | out |
 | 输入 | 新值 | value |
-| 输出 | 更新后缓冲区 | out |
+| 输出 | 结果 | out |
 
 ## A2.1 Setup
 
@@ -117,6 +117,7 @@ class Pipeline:
 
 def update(out, value):
     out[0] = value
+    return out
 
 def setup():
     result = {"ready": True}
@@ -256,8 +257,7 @@ def test_cli_rejects_proposal_with_added_nested_subprocess(files):
         ("*, config):", "*, flags):", "A0 输入 配置 → config"),
         ("return length, valid", "return (length,)", "A0 输出 有效性 → return[1]"),
         ('"ready": True', '"started": True', "A2.1 输出 就绪 → ready"),
-        ("out[0] = value", "value = out[0]", "A2 输出 更新后缓冲区 → out"),
-        ("out[0] = value", "def helper():\n        out[0] = value", "A2 输出 更新后缓冲区 → out"),
+        ("    return out\n", "", "A2 输出 结果 → out"),
     ],
 )
 def test_cli_detects_python_source_drift(files, original, replacement, diagnostic):
@@ -320,7 +320,7 @@ bool other() {
         ("*, config):", "*, config, trace=False):", "A0 输入 — → trace"),
         ("return length, valid", "return length, valid, False", "A0 输出 — → return[2]"),
         ('"ready": True', '"ready": True, "token": 42', "A2.1 输出 — → return.token"),
-        ("out[0] = value", "out[0] = value\n    return True", "A2 输出 — → return"),
+        ("return out", "return out, True", "A2 输出 — → return[1]"),
     ],
 )
 def test_cli_rejects_extra_source_ports(files, original, replacement, extra):
@@ -387,7 +387,7 @@ def test_cli_continues_past_missing_section_unresolved_function_and_bad_row(file
     assert "应有三列" in result.stdout
     assert "A0 输入 配置 → range(return.nodes.shape[0])：不匹配" in result.stdout
     assert "A0 输出" not in result.stdout
-    assert "A2 输出 更新后缓冲区 → out：不匹配（函数未定位" in result.stdout
+    assert "A2 输出 结果 → out：不匹配（函数未定位" in result.stdout
     assert "缺少 A2.1 小节" in result.stdout
     assert "A2.1 缺少输出映射：就绪" in result.stdout
 
