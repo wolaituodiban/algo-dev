@@ -1,4 +1,4 @@
-from examples.shortest_path_verifier_example import has_duplicate_prefix
+from examples.verifier.shortest_path_verifier_example import has_duplicate_prefix
 
 
 def test_t5_repeated_prefix():

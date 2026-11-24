@@ -4,7 +4,7 @@
 
 《问题形式化》：shortest-path-formalization.md
 《验证器方案》：shortest-path-verifier-proposal.md
-《验证器实现》：shortest-path-verifier/
+《验证器实现》：../verifier/
 
 ## 2. 核心思想
 

@@ -223,7 +223,7 @@ def test_cli_rejects_the_same_entry_for_different_touchstones(files):
 
 @pytest.fixture
 def memory_cases(files):
-    example = SCRIPT.parents[1] / "examples" / "sssp-workfront-sweep-proposal.md"
+    example = SCRIPT.parents[1] / "examples" / "docs" / "sssp-workfront-sweep-proposal.md"
     proposal = example.read_text(encoding="utf-8")
     resource_block = proposal[proposal.index("6.05 资源峰值。"):proposal.index("### 6.1 ")]
     replace(files["proposal"], "### 6.2 Update", resource_block + "### 6.2 Update")

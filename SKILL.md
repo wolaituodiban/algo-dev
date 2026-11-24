@@ -232,12 +232,12 @@ tmp 归档/用户自改方案接手规则时，整份读。
 **S1 问题形式化**：
 
 - `references/stage1-formalization.md`
-- `examples/shortest-path-formalization.md`（完整范例）
+- `examples/docs/shortest-path-formalization.md`（完整范例）
 
 **S2 验证器方案**：
 
 - `references/stage-proposal.md`（公共要求、S2差异及证明义务硬门）
-- `examples/shortest-path-verifier-proposal.md`（完整范例）
+- `examples/docs/shortest-path-verifier-proposal.md`（完整范例）
 
 **S3 验证器实现**：
 
@@ -246,7 +246,7 @@ tmp 归档/用户自改方案接手规则时，整份读。
 **S4 求解器方案**：
 
 - `references/stage-proposal.md`（公共要求、S4差异及证明义务硬门）
-- `examples/sssp-workfront-sweep-proposal.md`（完整范例）
+- `examples/docs/sssp-workfront-sweep-proposal.md`（完整范例）
 
 **S5 求解器实现**：
 

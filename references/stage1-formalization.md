@@ -215,7 +215,7 @@ Coding in the Age of AI Agents》（arXiv:2603.17150）——AI 代码
 ## 按需阅读
 
 - 完整范例（最短路径问题形式化，与 S2/S4 范例配对）→ 读
-  `../examples/shortest-path-formalization.md`
+  `../examples/docs/shortest-path-formalization.md`
 
 ## 交付前 checklist
 

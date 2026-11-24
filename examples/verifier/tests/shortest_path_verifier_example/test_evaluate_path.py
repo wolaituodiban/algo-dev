@@ -1,4 +1,4 @@
-from examples.shortest_path_verifier_example import evaluate_path
+from examples.verifier.shortest_path_verifier_example import evaluate_path
 
 
 def test_t1_path_length():

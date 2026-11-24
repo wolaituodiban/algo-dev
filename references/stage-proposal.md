@@ -82,8 +82,8 @@ S2 产出《验证器方案》与《验证器接口文档》，S4 产出《求�
    - **频率**只写每个事件的读写次数及适用的时间约束，包括限频间隔、
      首末次输出和刷新时点。无读写填 `0 条`。
 
-本技能的接口示例仅放在[验证器接口文档示例](../examples/shortest-path-verifier-interface.md)和
-[求解器接口文档示例](../examples/shortest-path-solver-interface.md)中。
+本技能的接口示例仅放在[验证器接口文档示例](../examples/docs/shortest-path-verifier-interface.md)和
+[求解器接口文档示例](../examples/docs/shortest-path-solver-interface.md)中。
 其他技能文件仅引用对应示例。
 
 ## 2. 写第 1 章：问题引用（契约）
