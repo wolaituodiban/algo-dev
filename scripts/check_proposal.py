@@ -5,6 +5,7 @@ import ast
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
@@ -263,16 +264,17 @@ def parse_cpu_attributes(cell: str, field: str, line: int, is_input: bool) -> li
     return attributes
 
 
-def math_expression_problem(expression: str, symbols: set[str], used: set[str] | None = None) -> str | None:
+def math_expression_problem(expression: str, symbols: set[str] | None, used: set[str] | None = None) -> str | None:
     problems = []
     commands = LATEX_COMMAND.findall(expression)
     unsupported = sorted(set(commands) - LATEX_COMMANDS - PSEUDOCODE_LATEX_SYMBOLS.keys())
     if unsupported:
         problems.append("unsupported math commands: " + ", ".join(unsupported))
     identifiers = math_identifiers(expression)
-    unknown = sorted(identifiers - symbols - MATH_FUNCTIONS)
-    if unknown:
-        problems.append("non-input symbols: " + ", ".join(unknown))
+    if symbols is not None:
+        unknown = sorted(identifiers - symbols - MATH_FUNCTIONS)
+        if unknown:
+            problems.append("non-input symbols: " + ", ".join(unknown))
     if used is not None and not problems:
         used.update(identifiers - MATH_FUNCTIONS)
     return "; ".join(problems) if problems else None
@@ -300,7 +302,7 @@ def o_expression(cell: str) -> str | None:
     return expression if depth == 0 and expression else None
 
 
-def cost_cell_problem(cell: str, symbols: set[str], used: set[str] | None = None) -> str | None:
+def cost_cell_problem(cell: str, symbols: set[str] | None, used: set[str] | None = None) -> str | None:
     if cell.strip() in {"同上", "同左", "—"}:
         return None
     expression = o_expression(cell)
@@ -313,7 +315,7 @@ def valid_cost_cell(cell: str, symbols: set[str]) -> bool:
     return cost_cell_problem(cell, symbols) is None
 
 
-def bound_cell_problem(cell: str, symbols: set[str], used: set[str] | None = None) -> str | None:
+def bound_cell_problem(cell: str, symbols: set[str] | None, used: set[str] | None = None) -> str | None:
     if cell.strip() in {"同上", "同左", "—"}:
         return None
     average, separator, worst = cell.partition("；最坏：")
@@ -340,13 +342,13 @@ def valid_bound_cell(cell: str, symbols: set[str]) -> bool:
 
 
 def frequency_cell_problem(
-    cell: str, symbols: set[str], used: set[str] | None = None, input_pairs: set[str] | None = None,
+    cell: str, symbols: set[str] | None, used: set[str] | None = None, input_pairs: set[str] | None = None,
 ) -> str | None:
     problems = []
     reads = set()
     pairs = CPU_ATTRIBUTE_REFERENCE.findall(cell)
     for pair in pairs:
-        if pair not in (input_pairs or ()):
+        if symbols is not None and pair not in (input_pairs or ()):
             problems.append(f"unknown CPU input attribute: {pair}")
         reads.add(pair)
     cell = CPU_ATTRIBUTE_REFERENCE.sub(" ", cell)
@@ -403,6 +405,7 @@ def parse_variable_table(
     line_offset: int,
     expected_header: list[str],
     cpu_attributes: list[CpuAttribute],
+    is_input: bool,
     declarations: list[tuple[int, str]] | None = None,
 ) -> tuple[int | None, list[Issue]]:
     issues = []
@@ -438,7 +441,7 @@ def parse_variable_table(
             continue
         if header == GPU_VARIABLE_HEADER:
             _, _, cpu, gpu, semantics = cells
-            attributes = parse_cpu_attributes(cpu, cells[1], line_offset + position, symbols is not None)
+            attributes = parse_cpu_attributes(cpu, cells[1], line_offset + position, is_input)
             if attributes is None:
                 issues.append(Issue("CPU_ATTRIBUTE", line_offset + position, "expected KEY：VALUE pairs", section))
             else:
@@ -497,6 +500,7 @@ def parse_complexity_table(
     section: Section,
     line_offset: int,
     cpu_attributes: list[CpuAttribute],
+    noninput_symbols: set[str],
 ) -> tuple[int | None, list[Issue]]:
     issues = []
     position = skip_blank_lines(lines, position)
@@ -540,7 +544,16 @@ def parse_complexity_table(
     position += 2
     row_count = 0
     used = set()
+    used_noninput = set()
     input_pairs = {attr.pair for attr in cpu_attributes if attr.is_input}
+    noninput_refs = noninput_symbols | {attr.pair for attr in cpu_attributes if not attr.is_input}
+    declared_refs = symbols | input_pairs | noninput_refs
+    checks = (
+        ("COST_CELL", cost_cell_problem),
+        ("FREQUENCY_CELL", partial(frequency_cell_problem, input_pairs=input_pairs)),
+        ("BOUND_CELL", bound_cell_problem),
+        ("BOUND_CELL", bound_cell_problem),
+    )
     while position < len(lines):
         cells = table_cells(lines[position])
         if cells is None:
@@ -554,24 +567,30 @@ def parse_complexity_table(
             ))
             position += 1
             continue
-        checks = (
-            ("COST_CELL", 1, cost_cell_problem(cells[1], symbols, used)),
-            ("FREQUENCY_CELL", 2, frequency_cell_problem(cells[2], symbols, used, input_pairs)),
-            ("BOUND_CELL", 3, bound_cell_problem(cells[3], symbols, used)),
-            ("BOUND_CELL", 4, bound_cell_problem(cells[4], symbols, used)),
-        )
-        for code, _, problem in checks:
+        for cell, (code, check) in zip(cells[1:], checks):
+            problem = check(cell, symbols, used)
             if problem:
                 issues.append(Issue(code, line_offset + position, problem, section))
+                if noninput_refs:
+                    # Count declared reads despite their source error. An undeclared
+                    # name still prevents the cell from covering input attributes.
+                    reads = set()
+                    check(cell, None, reads)
+                    if reads <= declared_refs:
+                        used.update(reads)
+                    else:
+                        used_noninput.update(reads & noninput_refs)
         row_count += 1
         position += 1
     if not row_count:
         issues.append(Issue("COMPLEXITY_TABLE", line_offset + position, "missing rows", section))
         return None, issues
+    used_noninput.update(used)
     for attr in cpu_attributes:
-        if attr.pair in used:
+        references = used if attr.is_input else used_noninput
+        if attr.pair in references:
             continue
-        missing = (attr.symbols or {attr.pair}) - used
+        missing = (attr.symbols or {attr.pair}) - references
         if missing:
             issues.append(Issue(
                 "UNUSED_CPU_ATTRIBUTE", attr.line,
@@ -592,6 +611,7 @@ def algorithm_section_issues(
     issues = []
     declarations = []
     cpu_attributes = []
+    noninput_symbols = set()
     lines = segment.splitlines()
     line_offset = section.line
     heading = f"{'#' * section.level} {section.title}"
@@ -640,7 +660,7 @@ def algorithm_section_issues(
         if position >= len(lines) or lines[position].strip() != f"**{title}**":
             issues.append(Issue("VARIABLE_TABLE", line_offset + position, f"missing {title}", section))
             return issues
-        table_symbols = symbols if table_index == 0 else None
+        table_symbols = symbols if table_index == 0 else noninput_symbols
         table_end, table_issues = parse_variable_table(
             lines,
             position + 1,
@@ -649,6 +669,7 @@ def algorithm_section_issues(
             line_offset,
             GPU_VARIABLE_HEADER if algorithm.startswith("A") else VARIABLE_HEADER,
             cpu_attributes,
+            table_index == 0,
             declarations if require_pseudocode_symbols else None,
         )
         issues.extend(table_issues)
@@ -708,6 +729,7 @@ def algorithm_section_issues(
             section,
             line_offset,
             cpu_attributes,
+            noninput_symbols,
         )
         issues.extend(table_issues)
         if table_end is None:

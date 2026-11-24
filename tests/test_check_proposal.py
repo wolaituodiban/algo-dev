@@ -858,6 +858,48 @@ def test_noninput_sizes_do_not_authorize_complexity(title, cpu, gpu, tmp_path, c
     document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=proof)
     status, output = run_check(document, tmp_path, capsys)
     assert status == 1 and all(code in output for code in ("COST_CELL", "FREQUENCY_CELL", "BOUND_CELL"))
+    assert "UNUSED_" not in output
+
+
+@pytest.mark.parametrize(("column", "value", "error"), [
+    (1, "$O(n+m+k)$", "COST_CELL"), (2, "至多 $n+m+k$ 次", "FREQUENCY_CELL"),
+    (3, "平均：$O(n)$；最坏：$O(m+k)$", "BOUND_CELL"), (4, "平均：$O(m+k)$；最坏：$O(n)$", "BOUND_CELL"),
+])
+def test_declared_noninput_references_only_report_the_source_error(column, value, error, tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|输入数：n||", 1)
+    local = VARIABLE_TABLE.replace("$x$|||", "$x$|面数：m|(k,)|")
+    chapter = chapter.replace(f"**中间变量表**\n\n{VARIABLE_TABLE}", f"**中间变量表**\n\n{local}")
+    row = COMPLEXITY_TABLE.splitlines()[2]
+    cells = row.strip("|").split("|")
+    cells[column] = value
+    chapter = chapter.replace(row, "|" + "|".join(cells) + "|")
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=cuda_resource_chapter())
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and len(output.splitlines()) == 1
+    assert error in output and "non-input symbols: k, m" in output
+
+
+def test_noninput_attribute_use_preserves_unknown_and_unused_diagnostics(tmp_path, capsys):
+    local = VARIABLE_TABLE.replace("$x$|||", "$x$|计数：m+r；模式：稀疏||")
+    chapter = CHAPTER_FIVE.replace(f"**输出变量表**\n\n{VARIABLE_TABLE}", f"**输出变量表**\n\n{local}")
+    chapter = chapter.replace("$O(1)$", "$O(m+ghost)$", 1).replace("每任务1次", "`模式：稀疏` 时执行1次")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1 and "COST_CELL: non-input symbols: ghost, m" in output
+    assert "FREQUENCY_CELL: unknown CPU input attribute: 模式：稀疏" in output
+    unused = [line for line in output.splitlines() if "UNUSED_" in line]
+    assert len(unused) == 1 and unused[0].endswith("计数：m+r: not used in complexity: r")
+
+
+def test_shared_output_dimension_does_not_hide_invalid_input_usage(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("$x$|||", "$x$|输入数：n||", 1)
+    local = VARIABLE_TABLE.replace("$x$|||", "$x$|输出数：n|(n,)|")
+    chapter = chapter.replace(f"**输出变量表**\n\n{VARIABLE_TABLE}", f"**输出变量表**\n\n{local}")
+    chapter = chapter.replace("$O(1)$", "$O(n+ghost)$", 1)
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter, chapter_six=cuda_resource_chapter())
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1 and "COST_CELL: non-input symbols: ghost" in output
+    unused = [line for line in output.splitlines() if "UNUSED_CPU_ATTRIBUTE" in line]
+    assert len(unused) == 1 and "输入数：n" in unused[0]
 
 
 @pytest.mark.parametrize("properties", ["面数", "：n", "面数：", "面数：n；无键值对", "面数：n 边数：m"])
@@ -1250,6 +1292,18 @@ def test_unused_gpu_shape_in_each_variable_table(title, tmp_path, capsys):
     status, output = run_check(document, tmp_path, capsys)
     assert status == 1
     assert len(output.splitlines()) == 1 and "UNUSED_GPU_SHAPE" in output and output.rstrip().endswith(": x")
+
+
+def test_complexity_dimension_does_not_cover_a_missing_resource_shape_read(tmp_path, capsys):
+    local = VARIABLE_TABLE.replace("$x$|||", "$x$||(m,)|")
+    chapter = CHAPTER_FIVE.replace(f"**输出变量表**\n\n{VARIABLE_TABLE}", f"**输出变量表**\n\n{local}")
+    chapter = chapter.replace("$O(1)$", "$O(m)$", 1)
+    proof = cuda_resource_chapter().replace("8*prod(shape(x))", "8")
+    status, output = run_check(proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_five=chapter,
+                                        chapter_six=proof), tmp_path, capsys)
+    assert status == 1 and len(output.splitlines()) == 2
+    assert "COST_CELL: non-input symbols: m" in output
+    assert "UNUSED_GPU_SHAPE: A0: GPU tensor shape not read in the resource proof or peak table: x" in output
 
 
 @pytest.mark.parametrize(("extra", "peak"), [
