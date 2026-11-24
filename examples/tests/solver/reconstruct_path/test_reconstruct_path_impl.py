@@ -1,0 +1,3 @@
+def test_reconstruct_path_impl_interface():
+    """A2 无试金石；仅展示测试目录镜像，不断言路径结果。"""
+    ...

@@ -251,6 +251,7 @@ tmp 归档/用户自改方案接手规则时，整份读。
 **S5 求解器实现**：
 
 - `references/stage-implementation.md`（公共要求及S5差异）
+- `examples/docs/sssp-workfront-sweep-implementation-map.md`（接口样例）
 
 ## 方案结构检查
 

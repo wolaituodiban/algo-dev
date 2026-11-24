@@ -92,6 +92,7 @@
      多个入口可复用同一 fixture 准备输入或环境；映射表只登记测试入口。资源限额运行仍按 §8 使用独立子进程。
      运行 `python scripts/check_implementation_map.py <映射.md>` 核对 A 过程变量、预算函数输入映射、试金石归属及测试入口职责，并静态定位函数定义。
      有差异时，stdout 只列遗漏、多余、重复、位置不符或无法确认的项，退出 1。全部匹配时只输出一行“校验通过”，退出 0。
+   - 求解器接口样例见 [SSSP 方案实现映射](../examples/docs/sssp-workfront-sweep-implementation-map.md)。
    - Python单元测试顶层目录镜像源代码目录结构；每个源代码`.py`文件
      对应一个同名测试文件夹，每个函数或类对应该文件夹内一个
      `test_<函数或类名>.py`文件。
