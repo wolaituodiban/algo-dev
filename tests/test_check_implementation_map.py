@@ -69,6 +69,18 @@ Algorithm A0: Run(x, cfg)
 
 ## 6. 正确性
 ### 6.0 Run（A0）
+- **金1**
+- **金2**
+
+```text
+- **金99**
+```
+
+### 6.2 Update（A2）
+- **金3**
+  - **输入**：沿用金1的输入。
+
+#### 6.2.1 Setup（A2.1）
 """
 
 MAPPING = """# 示例方案实现映射
@@ -86,6 +98,11 @@ MAPPING = """# 示例方案实现映射
 | 输出 | 长度 | length |
 | 输出 | 有效性 | `return[1]` |
 
+| 试金石 | 单元测试 |
+|---|---|
+| 金1 | `../tests/test_pipeline.py::test_run` |
+| 金2 | `../tests/test_pipeline.py::TestPipeline::test_boundary` |
+
 ## A2
 
 函数：`../src/实现.py`::`update`
@@ -95,6 +112,10 @@ MAPPING = """# 示例方案实现映射
 | 输入 | 缓冲区 | out |
 | 输入 | 新值 | value |
 | 输出 | 结果 | out |
+
+| 试金石 | 单元测试 |
+|---|---|
+| 金3 | `../tests/test_pipeline.py::test_update` |
 
 ## A2.1 Setup
 
@@ -124,6 +145,16 @@ def setup():
     return result
 """
 
+TEST_SOURCE = """raise RuntimeError('Tests must never be imported by the checker')
+
+def test_run(): pass
+def test_update(): pass
+class TestPipeline:
+    async def test_boundary(self): pass
+def helper():
+    def test_nested(): pass
+"""
+
 
 @pytest.fixture
 def files(tmp_path):
@@ -132,6 +163,7 @@ def files(tmp_path):
         ("map", "map/映射.md", MAPPING),
         ("proposal", "design/方案.md", PROPOSAL),
         ("source", "src/实现.py", SOURCE),
+        ("tests", "tests/test_pipeline.py", TEST_SOURCE),
     ):
         path = tmp_path / relative
         path.parent.mkdir()
@@ -162,6 +194,231 @@ def test_cli_resolves_paths_relative_to_map_and_includes_nested_sections(files):
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "校验通过\n"
     assert result.stderr == ""
+
+
+def test_cli_checks_each_touchstone_under_its_own_algorithm(files):
+    replace(files["map"], "| 金3 |", "| 金1 |")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A2 金3 缺少单元测试映射" in result.stdout
+    assert "A2 金1" in result.stdout and "该子过程的方案中无此试金石" in result.stdout
+    assert len(result.stdout.splitlines()) == 2
+
+
+def test_cli_rejects_several_entries_for_an_ordinary_touchstone(files):
+    row = "| 金1 | `../tests/test_pipeline.py::test_run` |"
+    replace(files["tests"], "def test_run(): pass", "def test_run(): pass\ndef test_part(): pass")
+    replace(files["map"], row, row + "\n| 金1 | `../tests/test_pipeline.py::test_part` |")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert result.stdout == "A0 金1 应对应一个测试入口，登记了 2 个\n"
+
+
+def test_cli_rejects_the_same_entry_for_different_touchstones(files):
+    replace(files["map"], "../tests/test_pipeline.py::test_update", "../tests/./test_pipeline.py::test_run")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A2 金3" in result.stdout and "测试入口已登记给 金1" in result.stdout
+
+
+@pytest.fixture
+def memory_cases(files):
+    example = SCRIPT.parents[1] / "examples" / "sssp-workfront-sweep-proposal.md"
+    proposal = example.read_text(encoding="utf-8")
+    resource_block = proposal[proposal.index("6.05 资源峰值。"):proposal.index("### 6.1 ")]
+    replace(files["proposal"], "### 6.2 Update", resource_block + "### 6.2 Update")
+    entries = {
+        "金4": "minimum", "金5（预算字节对拍）": "maximum", "金5（上限成功）": "upper_limit",
+        "金5（下限指定错误）": "lower_limit", "金6": "compute",
+    }
+    rows = [f"| {key} | `../tests/test_pipeline.py::test_{name}` |" for key, name in entries.items()]
+    replace(files["map"], "\n\n## A2\n", "\n" + "\n".join(rows) + "\n\n## A2\n")
+    target = "函数：`../src/实现.py::Pipeline.run`"
+    replace(files["map"], target, target + "\n预算函数：`../src/实现.py::budget`")
+    with files["source"].open("a", encoding="utf-8") as stream:
+        stream.write("\ndef budget(x, /, *, config):\n    return 58\n")
+    with files["tests"].open("a", encoding="utf-8") as stream:
+        for name in entries.values():
+            stream.write(f"\ndef test_{name}(): pass\n")
+    return files
+
+
+def test_cli_accepts_the_three_maximum_memory_roles_and_one_budget(memory_cases):
+    result = run_map(memory_cases)
+    assert result.returncode == 0
+    assert result.stdout == "校验通过\n"
+
+
+@pytest.mark.parametrize(("number", "name"), [(4, "minimum"), (6, "compute")])
+def test_cli_rejects_split_minimum_and_compute_entries(memory_cases, number, name):
+    row = f"| 金{number} | `../tests/test_pipeline.py::test_{name}` |"
+    replace(memory_cases["tests"], "def test_run(): pass", "def test_run(): pass\ndef test_part(): pass")
+    replace(memory_cases["map"], row, row + "\n" + row.replace(f"test_{name}`", "test_part`"))
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert result.stdout == f"A0 金{number} 应对应一个测试入口，登记了 2 个\n"
+
+
+@pytest.mark.parametrize(("old", "new", "error"), [
+    ("| 金5（预算字节对拍） | `../tests/test_pipeline.py::test_maximum` |\n", "", "金5（预算字节对拍）"),
+    ("金5（上限成功）", "金5（下限指定错误）", "须登记一个测试入口，找到 2 个"),
+    ("金5（上限成功）", "金5", "最大显存金的测试入口职责无效"),
+    ("金5（上限成功）", "金5（其他）", "最大显存金的测试入口职责无效：其他"),
+    ("::test_upper_limit`", "::test_lower_limit`", "金5 重复映射同一单元测试"),
+    ("| 金4 |", "| 金4（上限成功） |", "仅最大显存金可登记测试入口职责"),
+    ("预算函数：`../src/实现.py::budget`\n", "", "金5 缺少预算函数入口"),
+    ("::budget`", "::absent`", "无法静态确认输入接口"),
+    ("::budget`", "::Pipeline.run`", "预算函数须独立"),
+    ("::budget`", "::budget`\n预算函数：`../src/实现.py::budget`", "预算函数 重复登记"),
+])
+def test_cli_rejects_incomplete_or_ambiguous_memory_bindings(memory_cases, old, new, error):
+    replace(memory_cases["map"], old, new)
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert error in result.stdout and "校验通过" not in result.stdout
+
+
+@pytest.mark.parametrize(("signature", "error"), [
+    ("x, /", "缺少 A 过程输入映射：配置 → config"),
+    ("x, /, *, config, device=None", "多余输入：device"),
+    ("x, /, *, setting", "缺少 A 过程输入映射：配置 → config"),
+    ("x, /, *, config=None", "调用签名不一致"),
+    ("x, *, config", "调用签名不一致"),
+    ("x, /, *args, config", "输入无法静态确认"),
+])
+def test_cli_checks_budget_against_the_existing_input_mapping(memory_cases, signature, error):
+    replace(memory_cases["source"], "def budget(x, /, *, config)", f"def budget({signature})")
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert "A0 预算函数" in result.stdout and error in result.stdout
+
+
+def test_cli_checks_nested_budget_fields_without_a_second_variable_table(memory_cases):
+    definitions = "from dataclasses import dataclass\n@dataclass\nclass Config:\n    width: int\n"
+    replace(memory_cases["source"], "@unknown.decorator\nclass Pipeline", definitions + "@unknown.decorator\nclass Pipeline")
+    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, /, *, config: Config)")
+    replace(memory_cases["source"], "budget(x, /, *, config)", "budget(x, /, *, config: Config)")
+    replace(memory_cases["map"], "| 输入 | 配置 | config |", "| 输入 | 配置 | config.width |")
+    assert run_map(memory_cases).stdout == "校验通过\n"
+    other = "@dataclass\nclass Other:\n    height: int\n\ndef budget(x, /, *, config: Other)"
+    replace(memory_cases["source"], "def budget(x, /, *, config: Config)", other)
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert "缺少 A 过程输入映射：配置 → config.width" in result.stdout
+    assert "多余输入：config.height" in result.stdout
+
+
+def test_cli_compares_positional_order_even_when_both_input_sets_match(memory_cases):
+    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, config)")
+    replace(memory_cases["source"], "budget(x, /, *, config)", "budget(config, x)")
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert "调用签名不一致" in result.stdout
+
+
+def test_cli_resolves_defaults_in_each_implementations_own_module(memory_cases):
+    budget = memory_cases["source"].with_name("budget.py")
+    budget.write_text("LIMIT = 4\ndef budget(x, /, *, config=LIMIT): return 8\n", encoding="utf-8")
+    replace(memory_cases["map"], "实现.py::budget", "budget.py::budget")
+    replace(memory_cases["source"], "@unknown.decorator\nclass Pipeline", "LIMIT = 4\n@unknown.decorator\nclass Pipeline")
+    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, /, *, config=LIMIT)")
+    assert run_map(memory_cases).stdout == "校验通过\n"
+    replace(budget, "LIMIT = 4", "LIMIT = 9")
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert "调用签名不一致" in result.stdout
+
+
+def test_cli_rejects_fixture_in_budget_slot(memory_cases):
+    replace(memory_cases["source"], "def budget(", "import pytest\n@pytest.fixture\ndef budget(")
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert "budget 是 pytest fixture，不能登记为预算函数" in result.stdout
+
+
+def test_cli_accepts_native_budget_with_matching_positional_input_mapping(memory_cases):
+    budget = memory_cases["source"].with_name("budget.cpp")
+    budget.write_text("int budget(int x, int config) { return 8; }\n", encoding="utf-8")
+    replace(memory_cases["map"], "实现.py::budget", "budget.cpp::budget")
+    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, config)")
+    assert run_map(memory_cases).stdout == "校验通过\n"
+
+
+def test_cli_rejects_budget_without_memory_touchstones(files):
+    target = "函数：`../src/实现.py::Pipeline.run`"
+    replace(files["map"], target, target + "\n预算函数：`../src/实现.py::setup`")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "本 A 过程没有显存资源峰值试金石" in result.stdout
+
+
+def test_cli_accepts_distinct_test_entries_using_a_shared_fixture(files):
+    setup = "import pytest\n@pytest.fixture(scope='module')\ndef network(): return (1, 2)\n"
+    replace(files["tests"], "def test_run():", setup + "def test_run(network):")
+    replace(files["tests"], "def test_update():", "def test_update(network):")
+    result = run_map(files)
+    assert result.returncode == 0
+    assert result.stdout == "校验通过\n"
+
+
+@pytest.mark.parametrize(("imports", "decorator"), [
+    ("import pytest", "pytest.fixture"),
+    ("import pytest as pt", "pt.fixture(scope='module')"),
+    ("from pytest import fixture as shared", "shared"),
+])
+def test_cli_rejects_fixture_registered_as_a_test(files, imports, decorator):
+    replace(files["tests"], "def test_run():", f"{imports}\n@{decorator}\ndef test_run():")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "test_run 是 pytest fixture，不能登记为测试入口" in result.stdout
+
+
+def test_cli_rejects_duplicate_pair_after_normalizing_file_and_method(files):
+    row = "| 金2 | `../tests/test_pipeline.py::TestPipeline::test_boundary` |"
+    duplicate = row.replace("../tests/", "../tests/./").replace("TestPipeline::", "TestPipeline.")
+    replace(files["map"], row, f"{row}\n{duplicate}")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "金2 重复映射同一单元测试" in result.stdout
+
+
+@pytest.mark.parametrize("target", [
+    "../tests/missing.py::test_run",
+    "../tests/test_pipeline.py::test_unknown",
+    "../tests/test_pipeline.py::TestOther::test_boundary",
+    "../tests/test_pipeline.py::helper",
+    "../tests/test_pipeline.py::helper::test_nested",
+])
+def test_cli_checks_the_qualified_test_definition_without_importing_it(files, target):
+    replace(files["map"], "../tests/test_pipeline.py::test_run", target)
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A0 金1" in result.stdout and "无法静态确认单元测试" in result.stdout
+    assert len(result.stdout.splitlines()) == 1
+    assert result.stderr == ""
+
+
+def test_cli_discovers_new_touchstone_in_nested_proposal_section(files):
+    replace(files["proposal"], "#### 6.2.1 Setup（A2.1）", "#### 6.2.1 Setup（A2.1）\n- **金4**")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert result.stdout == "A2.1 金4 缺少单元测试映射\n"
+
+
+def test_cli_rejects_test_table_before_variable_table(files):
+    before, _, after = MAPPING.partition("## A2\n")
+    header, variables, tests = before.rstrip().rsplit("\n\n", 2)
+    files["map"].write_text(f"{header}\n\n{tests}\n\n{variables}\n\n## A2\n{after}", encoding="utf-8")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A0 缺少表头" in result.stdout
+
+
+def test_cli_rejects_tables_merged_in_markdown(files):
+    replace(files["map"], "`return[1]` |\n\n| 试金石", "`return[1]` |\n| 试金石")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "两张映射表之间应有空行" in result.stdout
 
 
 @pytest.mark.parametrize("proposal_path", ["../design/方案.md", "../design/缺失.md"])

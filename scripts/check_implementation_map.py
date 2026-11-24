@@ -1,4 +1,4 @@
-"""Check a Markdown implementation map against chapter 5 and its source files."""
+"""Check mapped interfaces and touchstone tests against their proposal and source files."""
 
 import argparse
 import ast
@@ -12,19 +12,25 @@ import tokenize
 
 if __package__:
     from .check_proposal import (
-        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, Section, chapters, relative_path, split_sections, table_cells,
+        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, relative_path, split_sections,
+        table_cells,
     )
-    from .implementation_inventory import python_inventory
+    from .implementation_inventory import Source, Sources, python_inventory
 else:
     from check_proposal import (
-        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, Section, chapters, relative_path, split_sections, table_cells,
+        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, relative_path, split_sections,
+        table_cells,
     )
-    from implementation_inventory import python_inventory
+    from implementation_inventory import Source, Sources, python_inventory
 
 
 DIRECTIONS = ("输入", "输出")
 ALGORITHM_NUMBER = r"\d+(?:\.\d+)*"
 MAP_HEADER = ["方向", "方案变量", "代码变量"]
+TEST_HEADER = ["试金石", "单元测试"]
+MAX_MEMORY_ROLES = ("预算字节对拍", "上限成功", "下限指定错误")
+TOUCHSTONE_TITLE = re.compile(r"- \*\*(金\d+)\*\*")
+MAX_MEMORY_EXPECTED = re.compile(r"  - \*\*期望\*\*：\s*R\s*=\s*\d+\s*字节\s*[；;]\s*error\s*=\s*\{[^{}]+\}\s*")
 NO_VARIABLES = {"无", "（无）", "—", "-"}
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 SCOPE_NODES = (*FUNCTION_NODES, ast.ClassDef, ast.Lambda)
@@ -119,7 +125,74 @@ def proposal_variables(lines: list[str], algorithm: str, direction: str, problem
     return names
 
 
-def read_proposal(path: Path) -> tuple[dict[str, list[tuple[str, str]]], list[str]]:
+@dataclass
+class AlgorithmSpec:
+    variables: list[tuple[str, str]]
+    touchstones: list[str] = field(default_factory=list)
+    max_memory_touchstone: str | None = None
+
+
+def max_memory_touchstone(lines: list[str], section_number: str, problems: list[str]) -> str | None:
+    """The resource peak table is followed by the minimum, maximum and compute cases, in that order."""
+    heading = re.compile(rf"6\.{re.escape(section_number)}5\s+资源峰值。")
+    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
+    if start is None or lines[start].split("资源峰值。", 1)[1].lstrip().startswith("N/A"):
+        return None
+    table = next((i for i in range(start + 1, len(lines)) if table_cells(lines[i]) == RESOURCE_HEADER), None)
+    if table is None:
+        problems.append(f"方案 A{section_number} 资源峰值块缺少资源峰值表，无法定位最大显存金")
+        return None
+    cases = [i for i in range(table + 1, len(lines)) if TOUCHSTONE_TITLE.fullmatch(lines[i].rstrip())]
+    if len(cases) == 3:
+        target = cases[1]
+        if target + 2 < cases[2] and MAX_MEMORY_EXPECTED.fullmatch(lines[target + 2]):
+            return TOUCHSTONE_TITLE.fullmatch(lines[target].rstrip())[1]
+    problems.append(f"方案 A{section_number} 峰值表后的三个资源用例无法定位最大显存金")
+    return None
+
+
+def read_touchstones(
+    lines: list[str], sections: list[Section], algorithms: dict[str, AlgorithmSpec], problems: list[str],
+) -> None:
+    indices = [i for i, section in enumerate(sections) if re.match(r"6\.(?!\d)|6[ \t。．:：]", section.title)]
+    if len(indices) != 1:
+        problems.append(f"方案应有一个第六章，找到 {len(indices)} 个")
+        return
+    index = indices[0]
+    chapter = sections[index]
+    end = sections[index + 1].line if index + 1 < len(sections) else len(lines) + 1
+    owners = {}
+    seen = set()
+    for section, body in section_bodies(lines, list(descendants(chapter)), end):
+        number = re.match(rf"6\.({ALGORITHM_NUMBER})(?=\s|$)", section.title)
+        if number is None:
+            problems.append(f"方案第六章第 {section.line} 行的子过程小节缺少 6.x 编号：{section.title}")
+            continue
+        algorithm = "A" + number.group(1)
+        if algorithm not in algorithms:
+            problems.append(f"方案第六章 {algorithm} 不在第五章中")
+            continue
+        if algorithm in seen:
+            problems.append(f"方案第六章重复定义 {algorithm}（第 {section.line} 行）")
+        seen.add(algorithm)
+        visible = outside_fences(body)
+        algorithms[algorithm].max_memory_touchstone = max_memory_touchstone(visible, number.group(1), problems)
+        for offset, line in enumerate(visible, section.line + 1):
+            if not line.startswith("- **金"):
+                continue
+            match = TOUCHSTONE_TITLE.fullmatch(line.rstrip())
+            if match is None:
+                problems.append(f"方案 {algorithm} 第 {offset} 行试金石编号无效：{line}")
+                continue
+            stone = match.group(1)
+            if stone in owners:
+                problems.append(f"方案 {algorithm} 第 {offset} 行重复定义 {stone}，首次定义在 {owners[stone]}")
+            owners.setdefault(stone, algorithm)
+            algorithms[algorithm].touchstones.append(stone)
+    problems.extend(f"方案第六章缺少 {algorithm} 小节" for algorithm in algorithms if algorithm not in seen)
+
+
+def read_proposal(path: Path) -> tuple[dict[str, AlgorithmSpec], list[str]]:
     text = path.read_text(encoding="utf-8-sig")
     sections = chapters(split_sections(text))
     indices = [i for i, section in enumerate(sections) if re.match(r"5\.(?!\d)|5[ \t。．:：]", section.title)]
@@ -144,13 +217,14 @@ def read_proposal(path: Path) -> tuple[dict[str, list[tuple[str, str]]], list[st
         if declarations and declarations != [algorithm]:
             problems.append(f"方案 {algorithm} 小节的算法框编号不一致：{', '.join(declarations)}")
         visible = outside_fences(body)
-        algorithms[algorithm] = [
+        algorithms[algorithm] = AlgorithmSpec([
             (direction, name)
             for direction in DIRECTIONS
             for name in proposal_variables(visible, algorithm, direction, problems)
-        ]
+        ])
     if "A0" not in algorithms:
         problems.append(f"方案 {path} 第五章缺少 A0 主流程")
+    read_touchstones(lines, sections, algorithms, problems)
     return algorithms, problems
 
 
@@ -170,23 +244,69 @@ class VariableBinding:
 
 
 @dataclass
+class TestEntry:
+    stone: str
+    role: str
+    path: Path
+    function: str
+
+
+@dataclass
 class Binding:
     algorithm: str
     source: Path | None = None
     function: str = ""
-    target: str = ""
     variables: list[VariableBinding] = field(default_factory=list)
+    tests: list[TestEntry] = field(default_factory=list)
+    budget: tuple[Path, str] | None = None
     problems: list[str] = field(default_factory=list)
 
 
-def read_target(binding: Binding, directory: Path, value: str) -> None:
-    binding.target = unquote(value.strip())
-    source_name, delimiter, function = binding.target.partition("::")
+def function_location(directory: Path, value: str, context: str) -> tuple[Path, str]:
+    target = unquote(value.strip())
+    source_name, delimiter, function = target.partition("::")
     function = unquote(function.strip())
     if not delimiter or not all(part.isidentifier() for part in re.split(r"\.|::", function)):
-        raise ValueError(f"{binding.algorithm} 的函数位置无效：{binding.target!r}")
-    binding.source = resolve_path(directory, unquote(source_name.strip()), f"{binding.algorithm} 源码")
-    binding.function = function.replace("::", ".")
+        raise ValueError(f"{context} 的函数位置无效：{target!r}")
+    return resolve_path(directory, unquote(source_name.strip()), context), function.replace("::", ".")
+
+
+def read_test_table(binding: Binding, path: Path, lines: list[str], first_line: int) -> None:
+    algorithm = binding.algorithm
+    if not lines or not is_separator(table_cells(lines[0]), len(TEST_HEADER)):
+        binding.problems.append(f"{path} 第 {first_line} 行：{algorithm} 试金石映射表缺少有效的两列分隔行")
+    else:
+        lines = lines[1:]
+        first_line += 1
+    seen = set()
+    ended = False
+    for number, line in enumerate(lines, first_line):
+        if not line.strip():
+            ended = True
+            continue
+        cells = table_cells(line)
+        context = f"{path} 第 {number} 行：{algorithm}"
+        if cells is None:
+            binding.problems.append(unexpected_content(path, number, line))
+            continue
+        if ended:
+            binding.problems.append(f"{context} 试金石映射表不连续")
+        key = re.fullmatch(r"(金\d+)(?:（([^（）]+)）)?", unquote(cells[0])) if len(cells) == 2 else None
+        if key is None:
+            binding.problems.append(f"{context} 试金石列应为 金n 或 金n（职责）：{line.strip()}")
+            continue
+        stone, role = key.groups(default="")
+        try:
+            source, function = function_location(path.parent, cells[1], f"{algorithm} {stone} 单元测试")
+        except (OSError, RuntimeError, ValueError) as error:
+            binding.problems.append(f"{context} {error}")
+            continue
+        row = (stone, source, function)
+        if row in seen:
+            binding.problems.append(f"{context} {stone} 重复映射同一单元测试：{cells[1]}")
+        else:
+            binding.tests.append(TestEntry(stone, role, source, function))
+            seen.add(row)
 
 
 def unexpected_content(path: Path, number: int, line: str) -> str:
@@ -194,15 +314,37 @@ def unexpected_content(path: Path, number: int, line: str) -> str:
 
 
 def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int) -> None:
-    """Read the function path and table, continuing after local format errors."""
+    """Read the function and both tables, continuing after local format errors."""
     algorithm = binding.algorithm
+    test_header = next((i for i, line in enumerate(lines) if table_cells(line) == TEST_HEADER), None)
+    if test_header is not None:
+        if test_header and lines[test_header - 1].strip():
+            number = first_line + test_header
+            binding.problems.append(f"{path} 第 {number} 行：{algorithm} 两张映射表之间应有空行")
+        read_test_table(binding, path, lines[test_header + 1:], first_line + test_header + 1)
+        lines = lines[:test_header]
     header_found = False
     separator_found = False
     last_table_line = None
     target_found = False
+    budget_found = False
     seen = set()
     for line_number, line in enumerate(lines, start=first_line):
         if not line.strip():
+            continue
+        budget = re.match(r"^\s*预算函数[:：](.*)$", line)
+        if budget:
+            context = f"{path} 第 {line_number} 行：{algorithm} 预算函数"
+            if not target_found or header_found:
+                binding.problems.append(f"{context} 应在函数位置之后、变量表之前")
+            if budget_found:
+                binding.problems.append(f"{context} 重复登记")
+            else:
+                try:
+                    binding.budget = function_location(path.parent, budget[1], f"{algorithm} 预算函数")
+                except (OSError, RuntimeError, ValueError) as error:
+                    binding.problems.append(f"{context}：{error}")
+            budget_found = True
             continue
         target = re.match(r"^\s*函数[:：](.*)$", line)
         if target:
@@ -210,7 +352,7 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
                 binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 重复登记函数位置")
             else:
                 try:
-                    read_target(binding, path.parent, target.group(1))
+                    binding.source, binding.function = function_location(path.parent, target.group(1), algorithm)
                 except (OSError, RuntimeError, ValueError) as error:
                     binding.problems.append(f"{path} 第 {line_number} 行：{error}")
             target_found = True
@@ -316,15 +458,32 @@ def local_nodes(node: ast.AST) -> Iterator[ast.AST]:
             yield from local_nodes(child)
 
 
-def python_function(tree: ast.Module, function: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
+def python_function(
+    tree: ast.Module, function: str, *, test: bool = False,
+) -> ast.FunctionDef | ast.AsyncFunctionDef:
     nodes = [tree]
-    for name in function.split("."):
+    *scopes, name = function.split(".")
+    for scope_name in scopes:
+        kinds = (ast.ClassDef,) if test else (ast.ClassDef, *FUNCTION_NODES)
         nodes = [node for scope in nodes for node in local_nodes(scope)
-                 if isinstance(node, (ast.ClassDef, *FUNCTION_NODES)) and node.name == name]
-    definitions = [node for node in nodes if isinstance(node, FUNCTION_NODES)]
+                 if isinstance(node, kinds) and node.name == scope_name]
+    definitions = [node for scope in nodes for node in local_nodes(scope)
+                   if isinstance(node, FUNCTION_NODES) and node.name == name]
+    if test and not name.startswith("test"):
+        raise ValueError(f"{function} 不是以 test 开头的单元测试函数")
     if len(definitions) != 1:
         raise ValueError(f"函数 {function} 应有一个 Python 定义，找到 {len(definitions)} 个")
     return definitions[0]
+
+
+def check_python_entry(path: Path, tree: ast.Module, function: str, role: str) -> None:
+    definition = python_function(tree, function, test=(role == "测试入口"))
+    if definition.decorator_list:
+        symbols = Source(path, tree)
+        for decorator in definition.decorator_list:
+            name = decorator.func if isinstance(decorator, ast.Call) else decorator
+            if symbols.qualify(ast.unparse(name)) == ("pytest", "fixture"):
+                raise ValueError(f"{function} 是 pytest fixture，不能登记为{role}")
 
 
 def overlaps(left: Position, right: Position) -> bool:
@@ -476,16 +635,20 @@ def selectors_for(binding: Binding) -> dict[str, set[Position]]:
     return selectors
 
 
-def inspect_source(
-    path: Path, function: str, selectors: dict[str, set[Position]], sources: dict[Path, ast.Module | str],
-) -> SourceInterface:
+def load_source(path: Path, sources: dict[Path, ast.Module | str]) -> ast.Module | str:
     if path not in sources:
         if path.suffix.lower() in {".py", ".pyw"}:
             with tokenize.open(str(path)) as file:
                 sources[path] = ast.parse(file.read(), filename=str(path))
         else:
             sources[path] = path.read_text(encoding="utf-8-sig")
-    source = sources[path]
+    return sources[path]
+
+
+def inspect_source(
+    path: Path, function: str, selectors: dict[str, set[Position]], sources: dict[Path, ast.Module | str],
+) -> SourceInterface:
+    source = load_source(path, sources)
     if isinstance(source, str):
         return native_interface(path, source, function)
     definition = python_function(source, function)
@@ -503,6 +666,91 @@ def inspect_source(
 def format_position(position: Position) -> str:
     root, *selectors = position
     return str(root) + "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in selectors)
+
+
+def default_key(value: ast.expr | None, sources: Sources) -> str | None:
+    if value is None:
+        return None
+    try:
+        return repr(ast.literal_eval(value))
+    except (ValueError, TypeError):
+        pass
+    if isinstance(value, (ast.Name, ast.Attribute)):
+        name = ast.unparse(value)
+        symbol = sources.symbol(sources.source, name)
+        if symbol is not None:
+            origin, node = symbol
+            if isinstance(node, ast.expr):
+                try:
+                    return repr(ast.literal_eval(node))
+                except (ValueError, TypeError):
+                    pass
+            return f"{origin.path}::{sources.source.qualify(name)[-1]}"
+        qualified = sources.source.qualify(name)
+        if name.split(".")[0] in sources.source.imports and not qualified[0].startswith("."):
+            return ".".join(qualified)
+    raise ValueError(f"无法静态确认默认值 {ast.unparse(value)}")
+
+
+def input_signature(
+    path: Path, function: str, source: ast.Module | str, ports: set[Position], *, native_call: bool,
+) -> list[tuple[str, str, str | None]]:
+    if isinstance(source, str):
+        _, _, arguments, _, _ = native_definition(source, function)
+        if arguments.strip() in {"", "void"}:
+            return []
+        # Native scalar inputs in the supported inventory are mandatory and positional.
+        return [("仅位置", arg.split()[-1], None) for arg in arguments.split(",")]
+    args = python_function(source, function).args
+    positional = [*args.posonlyargs, *args.args]
+    defaults = [None] * (len(positional) - len(args.defaults)) + args.defaults
+    roots = {port[0] for port in ports}
+    symbols = Sources(path, source)
+    signature = []
+    for i, (argument, default) in enumerate(zip(positional, defaults)):
+        if argument.arg in roots:
+            kind = "仅位置" if native_call or i < len(args.posonlyargs) else "位置或关键字"
+            signature.append((kind, argument.arg, default_key(default, symbols)))
+    for argument, default in sorted(zip(args.kwonlyargs, args.kw_defaults), key=lambda pair: pair[0].arg):
+        signature.append(("仅关键字", argument.arg, default_key(default, symbols)))
+    return signature
+
+
+def budget_errors(
+    binding: Binding, spec: AlgorithmSpec, interface: SourceInterface | None,
+    inputs: set[Position], sources: dict[Path, ast.Module | str],
+) -> list[str]:
+    context = f"{binding.algorithm} 预算函数"
+    if spec.max_memory_touchstone is None:
+        return [f"{context}：本 A 过程没有显存资源峰值试金石"] if binding.budget else []
+    if binding.budget is None:
+        return [f"{binding.algorithm} {spec.max_memory_touchstone} 缺少预算函数入口"]
+    path, function = binding.budget
+    context += f" {path}::{function}"
+    errors = []
+    try:
+        budget = inspect_source(path, function, {"输入": inputs, "输出": set()}, sources)
+        if isinstance(sources[path], ast.Module):
+            check_python_entry(path, sources[path], function, "预算函数")
+        ports = budget.ports["输入"]
+        for row in binding.variables:
+            if row.direction == "输入" and row.locations - ports:
+                errors.append(f"{context} 缺少 A 过程输入映射：{row.name} → {row.code}")
+        for port in sorted(ports - inputs, key=format_position):
+            errors.append(f"{context} 多余输入：{format_position(port)}")
+        errors.extend(f"{context} 输入无法静态确认：{reason}" for reason in budget.unresolved["输入"])
+        if interface and binding.source and not errors:
+            algorithm_source = sources[binding.source]
+            native_call = isinstance(sources[path], str) or isinstance(algorithm_source, str)
+            actual = input_signature(path, function, sources[path], ports, native_call=native_call)
+            expected = input_signature(
+                binding.source, binding.function, algorithm_source, interface.ports["输入"], native_call=native_call,
+            )
+            if actual != expected:
+                errors.append(f"{context} 调用签名不一致：A 过程 {expected}，预算函数 {actual}")
+    except (OSError, SyntaxError, ValueError, RecursionError) as error:
+        errors.append(f"{context} 无法静态确认输入接口：{error}")
+    return errors
 
 
 def resolve_rows(binding: Binding, interface: SourceInterface | None) -> None:
@@ -577,6 +825,47 @@ def interface_errors(
     return errors
 
 
+def test_mapping_errors(
+    binding: Binding, spec: AlgorithmSpec, sources: dict[Path, ast.Module | str],
+    owners: dict[tuple[Path, str], str],
+) -> list[str]:
+    errors = []
+    counts = Counter(entry.stone for entry in binding.tests)
+    for stone in spec.touchstones:
+        if stone == spec.max_memory_touchstone:
+            roles = Counter(entry.role for entry in binding.tests if entry.stone == stone)
+            for role in MAX_MEMORY_ROLES:
+                if roles[role] != 1:
+                    key = f"{binding.algorithm} {stone}（{role}）"
+                    errors.append(f"{key}须登记一个测试入口，找到 {roles[role]} 个")
+        elif not counts[stone]:
+            errors.append(f"{binding.algorithm} {stone} 缺少单元测试映射")
+        elif counts[stone] > 1:
+            errors.append(f"{binding.algorithm} {stone} 应对应一个测试入口，登记了 {counts[stone]} 个")
+    for entry in binding.tests:
+        stone, path, function = entry.stone, entry.path, entry.function
+        context = f"{binding.algorithm} {stone} → {path}::{function}"
+        if stone not in spec.touchstones:
+            errors.append(f"{context}：该子过程的方案中无此试金石")
+        else:
+            if stone == spec.max_memory_touchstone and entry.role not in MAX_MEMORY_ROLES:
+                errors.append(f"{context}：最大显存金的测试入口职责无效：{entry.role or '未填写'}")
+            elif stone != spec.max_memory_touchstone and entry.role:
+                errors.append(f"{context}：仅最大显存金可登记测试入口职责")
+            previous = owners.setdefault((path, function), stone)
+            if previous != stone:
+                errors.append(f"{context}：测试入口已登记给 {previous}")
+        try:
+            source = load_source(path, sources)
+            if isinstance(source, ast.Module):
+                check_python_entry(path, source, function, "测试入口")
+            else:
+                native_definition(source, function)
+        except (OSError, SyntaxError, ValueError, RecursionError) as error:
+            errors.append(f"{context}：无法静态确认单元测试：{error}")
+    return errors
+
+
 def check_map(path: Path) -> list[str]:
     proposal, bindings, errors = read_map(path)
     expected = None
@@ -597,7 +886,11 @@ def check_map(path: Path) -> list[str]:
     order = {algorithm: index for index, algorithm in enumerate(expected)}
     bindings.sort(key=lambda binding: order.get(binding.algorithm, len(order)))
     owners = {}
+    test_owners = {}
     sources = {}
+    algorithm_targets = {(b.source, b.function) for b in bindings if b.source}
+    test_targets = {(entry.path, entry.function) for b in bindings for entry in b.tests}
+    budget_owners = {}
     for binding in bindings:
         algorithm = binding.algorithm
         if algorithm not in expected:
@@ -617,7 +910,16 @@ def check_map(path: Path) -> list[str]:
                 binding.problems.append(f"{algorithm} 与 {owners[key]} 映射到同一函数 {target}")
             owners.setdefault(key, algorithm)
         resolve_rows(binding, interface)
-        errors.extend(interface_errors(binding, expected.get(algorithm, []), interface))
+        spec = expected.get(algorithm, AlgorithmSpec([]))
+        errors.extend(interface_errors(binding, spec.variables, interface))
+        errors.extend(test_mapping_errors(binding, spec, sources, test_owners))
+        if binding.budget:
+            if binding.budget in algorithm_targets or binding.budget in test_targets:
+                errors.append(f"{algorithm} 预算函数须独立于 A 过程及测试入口")
+            previous = budget_owners.setdefault(binding.budget, algorithm)
+            if previous != algorithm:
+                errors.append(f"{algorithm} 与 {previous} 登记了同一预算函数")
+        errors.extend(budget_errors(binding, spec, interface, selectors["输入"], sources))
     return errors
 
 

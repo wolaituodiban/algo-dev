@@ -15,6 +15,13 @@
 | 输出 | 约束判定 | `return[1]` |
 | 输出 | 无候选状态 | `return[2]` |
 
+| 试金石 | 单元测试 |
+|---|---|
+| 金1 | `tests/shortest_path_verifier_example/test_evaluate_path.py::test_t1_path_length` |
+| 金2 | `tests/shortest_path_verifier_example/test_evaluate_path.py::test_t2_single_vertex` |
+| 金3 | `tests/shortest_path_verifier_example/test_evaluate_path.py::test_t3_repeated_vertex` |
+| 金4 | `tests/shortest_path_verifier_example/test_evaluate_path.py::test_t4_empty_path` |
+
 ## A1 HasDuplicatePrefix
 
 函数：`shortest_path_verifier_example.py::has_duplicate_prefix`
@@ -24,3 +31,8 @@
 | 输入 | 候选路径 | `path` |
 | 输入 | 检查位置 | `index` |
 | 输出 | 重复判定 | `return` |
+
+| 试金石 | 单元测试 |
+|---|---|
+| 金5 | `tests/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t5_repeated_prefix` |
+| 金6 | `tests/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t6_empty_prefix` |
