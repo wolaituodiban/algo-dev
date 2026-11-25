@@ -1,14 +1,37 @@
-def workfront_sweep(graph, source, target) -> list[int] | None:
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from typeguard import typechecked
+
+
+CSRGraph = Sequence[int | float]
+
+
+@dataclass(frozen=True)
+class WorkfrontSweepResult:
+    path: list[int] | None
+
+
+@typechecked
+def workfront_sweep(
+    graph: CSRGraph,
+    source: int,
+    target: int,
+) -> WorkfrontSweepResult:
     """A0 WorkfrontSweep 接口样例。
 
     输入：graph 为 CSR 图，source 和 target 为起终点。
-    输出：最短路径或不可达状态。
-    接口占位：未实现方案计算，当前返回 None。
+    输出：WorkfrontSweepResult.path 为最短路径或不可达状态。
+    主要逻辑：接口占位，未实现方案计算，当前路径字段为 None。
     """
-    return None
+    return WorkfrontSweepResult(path=None)
 
 
-def workfront_sweep_budget(graph, source, target):
+def workfront_sweep_budget(
+    graph: CSRGraph,
+    source: int,
+    target: int,
+) -> int:
     """A0 WorkfrontSweep 的显存预算接口样例。
 
     输入：与 workfront_sweep 相同的 graph、source 和 target。

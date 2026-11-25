@@ -1,3 +1,6 @@
+from examples.solver.workfront_sweep import WorkfrontSweepResult, workfront_sweep
+
+
 def test_t1_competing_frontier():
     """金1：竞争前沿去重且结果与次序无关，期望 P=(s,c,t)。"""
     ...
@@ -26,3 +29,8 @@ def test_t5_lower_limit_cuda_error():
 def test_t6_compute_counts():
     """金6：A0 计算三元组 D/F/I=(3,0,4)；仅接口样例，不执行资源验收。"""
     ...
+
+
+def test_workfront_sweep_result_fields():
+    result = workfront_sweep([], 0, 1)
+    assert result == WorkfrontSweepResult(path=None)

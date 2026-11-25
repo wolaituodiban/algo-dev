@@ -90,13 +90,14 @@ MAPPING = """# 示例方案实现映射
 ## A0 Run
 
 函数：`../src/实现.py::Pipeline.run`
+dataclass：`../src/实现.py::RunResult`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 输入值 | `x` |
 | 输入 | 配置 | config |
 | 输出 | 长度 | length |
-| 输出 | 有效性 | `return[1]` |
+| 输出 | 有效性 | valid |
 
 | 试金石 | 单元测试 |
 |---|---|
@@ -106,12 +107,13 @@ MAPPING = """# 示例方案实现映射
 ## A2
 
 函数：`../src/实现.py`::`update`
+dataclass：`../src/实现.py::UpdateResult`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 缓冲区 | out |
 | 输入 | 新值 | value |
-| 输出 | 结果 | out |
+| 输出 | 结果 | result |
 
 | 试金石 | 单元测试 |
 |---|---|
@@ -120,29 +122,54 @@ MAPPING = """# 示例方案实现映射
 ## A2.1 Setup
 
 函数：../src/实现.py::setup
+dataclass：../src/实现.py::SetupResult
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输出 | 就绪 | ready |
 """
 
 SOURCE = """raise RuntimeError('Source must never be executed by the checker')
 
+from dataclasses import dataclass
+from typeguard import typechecked
+
+@dataclass
+class Config:
+    enabled: bool
+    trace: bool
+
+@dataclass
+class RunResult:
+    length: int
+    valid: bool
+
+@dataclass
+class UpdateResult:
+    result: list[int]
+
+@dataclass
+class SetupResult:
+    ready: bool
+
 @unknown.decorator
 class Pipeline:
     @unknown.decorator
-    async def run(self, x, /, *, config):
+    @typechecked
+    async def run(self, x: int, /, *, config: Config) -> RunResult:
         length = x + 1
-        valid = bool(config)
-        return length, valid
+        valid = bool(config.enabled)
+        return RunResult(length, valid)
 
-def update(out, value):
+@typechecked
+def update(out: list[int], value: int) -> UpdateResult:
     out[0] = value
-    return out
+    return UpdateResult(out)
 
-def setup():
-    result = {"ready": True}
-    return result
+@typechecked
+def setup() -> SetupResult:
+    ready = True
+    return SetupResult(ready)
 """
 
 TEST_SOURCE = """raise RuntimeError('Tests must never be imported by the checker')
@@ -189,6 +216,17 @@ def replace(path, original, replacement):
     path.write_text(text.replace(original, replacement, 1), encoding="utf-8")
 
 
+def make_native_setup(files):
+    original = (
+        "函数：../src/实现.py::setup\n"
+        "dataclass：../src/实现.py::SetupResult\n\n"
+        "| 方向 | 方案变量 | 形参 / dataclass属性名称 |"
+    )
+    native = "函数：../src/impl.cu::setup\n\n| 方向 | 方案变量 | 代码变量 |"
+    replace(files["map"], original, native)
+    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+
+
 def test_cli_resolves_paths_relative_to_map_and_includes_nested_sections(files):
     result = run_map(files)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -233,7 +271,10 @@ def memory_cases(files):
     }
     rows = [f"| {key} | `../tests/test_pipeline.py::test_{name}` |" for key, name in entries.items()]
     replace(files["map"], "\n\n## A2\n", "\n" + "\n".join(rows) + "\n\n## A2\n")
-    target = "函数：`../src/实现.py::Pipeline.run`"
+    target = (
+        "函数：`../src/实现.py::Pipeline.run`\n"
+        "dataclass：`../src/实现.py::RunResult`"
+    )
     replace(files["map"], target, target + "\n预算函数：`../src/实现.py::budget`")
     with files["source"].open("a", encoding="utf-8") as stream:
         stream.write("\ndef budget(x, /, *, config):\n    return 58\n")
@@ -294,9 +335,7 @@ def test_cli_checks_budget_against_the_existing_input_mapping(memory_cases, sign
 
 
 def test_cli_checks_nested_budget_fields_without_a_second_variable_table(memory_cases):
-    definitions = "from dataclasses import dataclass\n@dataclass\nclass Config:\n    width: int\n"
-    replace(memory_cases["source"], "@unknown.decorator\nclass Pipeline", definitions + "@unknown.decorator\nclass Pipeline")
-    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, /, *, config: Config)")
+    replace(memory_cases["source"], "    enabled: bool\n    trace: bool", "    width: int")
     replace(memory_cases["source"], "budget(x, /, *, config)", "budget(x, /, *, config: Config)")
     replace(memory_cases["map"], "| 输入 | 配置 | config |", "| 输入 | 配置 | config.width |")
     assert run_map(memory_cases).stdout == "校验通过\n"
@@ -309,7 +348,8 @@ def test_cli_checks_nested_budget_fields_without_a_second_variable_table(memory_
 
 
 def test_cli_compares_positional_order_even_when_both_input_sets_match(memory_cases):
-    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, config)")
+    replace(memory_cases["source"], "run(self, x: int, /, *, config: Config)",
+            "run(self, x: int, config: Config)")
     replace(memory_cases["source"], "budget(x, /, *, config)", "budget(config, x)")
     result = run_map(memory_cases)
     assert result.returncode == 1
@@ -321,7 +361,8 @@ def test_cli_resolves_defaults_in_each_implementations_own_module(memory_cases):
     budget.write_text("LIMIT = 4\ndef budget(x, /, *, config=LIMIT): return 8\n", encoding="utf-8")
     replace(memory_cases["map"], "实现.py::budget", "budget.py::budget")
     replace(memory_cases["source"], "@unknown.decorator\nclass Pipeline", "LIMIT = 4\n@unknown.decorator\nclass Pipeline")
-    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, /, *, config=LIMIT)")
+    replace(memory_cases["source"], "run(self, x: int, /, *, config: Config)",
+            "run(self, x: int, /, *, config: Config=LIMIT)")
     assert run_map(memory_cases).stdout == "校验通过\n"
     replace(budget, "LIMIT = 4", "LIMIT = 9")
     result = run_map(memory_cases)
@@ -340,7 +381,8 @@ def test_cli_accepts_native_budget_with_matching_positional_input_mapping(memory
     budget = memory_cases["source"].with_name("budget.cpp")
     budget.write_text("int budget(int x, int config) { return 8; }\n", encoding="utf-8")
     replace(memory_cases["map"], "实现.py::budget", "budget.cpp::budget")
-    replace(memory_cases["source"], "run(self, x, /, *, config)", "run(self, x, config)")
+    replace(memory_cases["source"], "run(self, x: int, /, *, config: Config)",
+            "run(self, x: int, config: Config)")
     assert run_map(memory_cases).stdout == "校验通过\n"
 
 
@@ -415,7 +457,7 @@ def test_cli_rejects_test_table_before_variable_table(files):
 
 
 def test_cli_rejects_tables_merged_in_markdown(files):
-    replace(files["map"], "`return[1]` |\n\n| 试金石", "`return[1]` |\n| 试金石")
+    replace(files["map"], "valid |\n\n| 试金石", "valid |\n| 试金石")
     result = run_map(files)
     assert result.returncode == 1
     assert "两张映射表之间应有空行" in result.stdout
@@ -479,8 +521,8 @@ def test_cli_reports_extra_text_and_missing_variable_together(files):
         ("| 输入 | 配置 | config |", "| 输入 | 输入值 | config |", "A0 输入 输入值 重复映射"),
         ("| 输入 | 配置 | config |", "| 输入 | 配置 | |", "A0 输入 配置 的方案变量和代码变量"),
         ("| 输入 | 配置 | config |", "| 输入 | 配置 | x |", "A0 输入 配置 → x：不匹配（与 输入值"),
-        ("| 输出 | 有效性 | `return[1]` |", "| 输出 | 有效性 | return[0] |", "与 长度 → length"),
-        ("| 输出 | 长度 | length |", "| 输出 | 长度 | return |", "与 长度 → return"),
+        ("| 输出 | 有效性 | valid |", "| 输出 | 有效性 | length |", "与 长度 → length"),
+        ("| 输出 | 长度 | length |", "| 输出 | 长度 | absent |", "RunResult 未声明字段 absent"),
         ("../src/实现.py::setup", "../src/./实现.py::update", "A2.1 与 A2 映射到同一函数"),
         ("../src/实现.py::setup", "../src/missing.py::setup", "A2.1"),
         ("../src/实现.py::setup", "../src/实现.py::missing", "A2.1"),
@@ -511,10 +553,9 @@ def test_cli_rejects_proposal_with_added_nested_subprocess(files):
 @pytest.mark.parametrize(
     ("original", "replacement", "diagnostic"),
     [
-        ("*, config):", "*, flags):", "A0 输入 配置 → config"),
-        ("return length, valid", "return (length,)", "A0 输出 有效性 → return[1]"),
-        ('"ready": True', '"started": True', "A2.1 输出 就绪 → ready"),
-        ("    return out\n", "", "A2 输出 结果 → out"),
+        ("x: int, /", "input_value: int, /", "A0 输入 输入值 → x：不匹配"),
+        ("    valid: bool\n", "", "A0 输出 有效性 → valid"),
+        ("config: Config", "config", "Pipeline.run 的 config 缺少参数注解"),
     ],
 )
 def test_cli_detects_python_source_drift(files, original, replacement, diagnostic):
@@ -531,7 +572,8 @@ def test_cli_accepts_no_input_and_no_output_with_an_empty_mapping_table(files):
     )
     replace(files["proposal"], table, "无")
     replace(files["map"], "| 输出 | 就绪 | ready |", "")
-    replace(files["source"], 'result = {"ready": True}\n    return result', "pass")
+    replace(files["source"], "class SetupResult:\n    ready: bool", "class SetupResult:\n    pass")
+    replace(files["source"], "return SetupResult(ready)", "return SetupResult()")
     result = run_map(files)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "校验通过\n"
@@ -554,13 +596,13 @@ bool other() {
 """,
         encoding="utf-8",
     )
-    replace(files["map"], "../src/实现.py::setup", "../src/impl.cu::setup")
+    make_native_setup(files)
     result = run_map(files)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "校验通过\n"
     assert result.stderr == ""
 
-    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | unrelated |")
+    replace(files["map"], "| 输出 | 就绪 | return |", "| 输出 | 就绪 | unrelated |")
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "A2.1 输出 就绪 → unrelated" in result.stdout
@@ -574,58 +616,103 @@ bool other() {
 @pytest.mark.parametrize(
     ("original", "replacement", "extra"),
     [
-        ("*, config):", "*, config, trace=False):", "A0 输入 — → trace"),
-        ("return length, valid", "return length, valid, False", "A0 输出 — → return[2]"),
-        ('"ready": True', '"ready": True, "token": 42', "A2.1 输出 — → return.token"),
-        ("return out", "return out, True", "A2 输出 — → return[1]"),
+        ("*, config: Config)", "*, config: Config, trace: bool=False)",
+         "A0 输入 — → trace：额外源码端口（无有效方案映射）"),
+        ("    valid: bool\n", "    valid: bool\n    token: int\n", "A0 RunResult.token 未映射"),
+        ("    ready: bool\n", "    ready: bool\n    token: int\n", "A2.1 SetupResult.token 未映射"),
+        ("    result: list[int]\n", "    result: list[int]\n    changed: bool\n", "A2 UpdateResult.changed 未映射"),
     ],
 )
 def test_cli_rejects_extra_source_ports(files, original, replacement, extra):
     replace(files["source"], original, replacement)
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
-    assert result.stdout == f"{extra}：额外源码端口（无有效方案映射）\n"
+    assert extra in result.stdout.splitlines()
     assert result.stderr == ""
 
 
 def test_cli_reports_only_missing_and_extra_ports_in_mixed_mapping(files):
     replace(files["map"], "| 输入 | 配置 | config |\n", "")
-    replace(files["source"], "*, config):", "*, trace=False):")
-    replace(files["source"], "valid = bool(config)", "valid = bool(x)")
-    replace(files["source"], '"ready": True', '"ready": True, "token": 42')
+    replace(files["source"], "*, config: Config)", "*, config: Config, trace: bool=False)")
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stdout == (
         "A0 缺少输入映射：配置\n"
+        "A0 输入 — → config：额外源码端口（无有效方案映射）\n"
         "A0 输入 — → trace：额外源码端口（无有效方案映射）\n"
-        "A2.1 输出 — → return.token：额外源码端口（无有效方案映射）\n"
     )
     assert result.stderr == ""
 
 
-def test_cli_whole_return_cannot_hide_multiple_fields(files):
-    replace(files["source"], '"ready": True', '"ready": True, "token": 42')
-    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+def test_cli_does_not_inspect_python_return_expressions(files):
+    replace(files["source"], "return RunResult(length, valid)", "return make_result()")
     result = run_map(files)
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "A2.1 输出 就绪 → return：不匹配" in result.stdout
-    assert "A2.1 输出 — → return.ready：额外源码端口" in result.stdout
-    assert "A2.1 输出 — → return.token：额外源码端口" in result.stdout
+    assert (result.returncode, result.stdout, result.stderr) == (0, "校验通过\n", "")
 
 
-def test_cli_unresolved_shape_fails_with_its_specific_reason(files):
-    replace(files["source"], 'result = {"ready": True}', "result = unknown()")
-    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+def test_cli_requires_python_dataclass_registration(files):
+    replace(files["map"], "dataclass：`../src/实现.py::RunResult`\n", "")
     result = run_map(files)
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "A2.1 输出 无法静态确认" in result.stdout
-    assert "A2.1 输出 就绪 → return：不匹配" in result.stdout
-    assert "A0" not in result.stdout
-    assert "A2 输出" not in result.stdout
+    assert result.returncode == 1
+    assert "A0 缺少 dataclass：相对源码路径::限定类名" in result.stdout
+    assert result.stderr == ""
+
+
+def test_cli_requires_python_field_header(files):
+    replace(files["map"], "形参 / dataclass属性名称", "代码变量")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A0 映射表表头应为 方向 | 方案变量 | 形参 / dataclass属性名称" in result.stdout
+
+
+def test_cli_checks_result_class_identity_even_when_fields_match(files):
+    original = "class RunResult:\n    length: int\n    valid: bool"
+    replacement = (
+        "class RunResult:\n    length: int\n    valid: bool\n\n"
+        "@dataclass\nclass OtherResult:\n    length: int\n    valid: bool"
+    )
+    replace(files["source"], original, replacement)
+    replace(files["source"], "-> RunResult:", "-> OtherResult:")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A0" in result.stdout and "dataclass" in result.stdout
+    assert result.stderr == ""
+
+
+def test_cli_requires_typeguard_on_python_entry(files):
+    replace(files["source"], "    @typechecked\n    async def run", "    async def run")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A0" in result.stdout and "typeguard" in result.stdout.lower()
+
+
+def test_cli_accepts_typeguard_module_alias(files):
+    source = files["source"].read_text(encoding="utf-8")
+    source = source.replace("from typeguard import typechecked", "import typeguard as tg")
+    source = source.replace("@typechecked", "@tg.typechecked")
+    files["source"].write_text(source, encoding="utf-8")
+    result = run_map(files)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "校验通过\n", "")
+
+
+def test_cli_rejects_nested_python_output_selector(files):
+    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | result.ready |")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A2.1 输出 就绪 → result.ready：不匹配" in result.stdout
+    assert "顶层裸字段名" in result.stdout
+
+
+def test_cli_names_the_registered_class_for_an_unmapped_field(files):
+    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | internal |")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "SetupResult 未声明字段 internal" in result.stdout
+    assert "A2.1 SetupResult.ready 未映射" in result.stdout
 
 
 def test_cli_unresolved_direction_leaves_other_corresponding_ports_silent(files):
-    replace(files["source"], "*, config):", "*extra, config):")
+    replace(files["source"], "*, config: Config)", "*extra: object, config: Config)")
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stdout == "A0 输入 无法静态确认：Pipeline.run 的 *extra 没有固定调用接口\n"
@@ -644,7 +731,7 @@ def test_cli_continues_past_missing_section_unresolved_function_and_bad_row(file
     assert "应有三列" in result.stdout
     assert "A0 输入 配置 → range(return.nodes.shape[0])：不匹配" in result.stdout
     assert "A0 输出" not in result.stdout
-    assert "A2 输出 结果 → out：不匹配（函数未定位" in result.stdout
+    assert "A2 输出 结果 → result：不匹配（函数未定位" in result.stdout
     assert "缺少 A2.1 小节" in result.stdout
     assert "A2.1 缺少输出映射：就绪" in result.stdout
 
@@ -666,9 +753,6 @@ def test_cli_rejects_three_column_proposal_inputs(files):
 
 
 def test_cli_expanding_a_declared_input_reports_other_fields(files):
-    record = "from dataclasses import dataclass\n\n@dataclass\nclass Config:\n    enabled: bool\n    trace: bool\n\n"
-    replace(files["source"], "@unknown.decorator\nclass Pipeline", record + "@unknown.decorator\nclass Pipeline")
-    replace(files["source"], "*, config):", "*, config: Config):")
     replace(files["map"], "| 输入 | 配置 | config |", "| 输入 | 配置 | config.enabled |")
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
@@ -676,14 +760,10 @@ def test_cli_expanding_a_declared_input_reports_other_fields(files):
     assert result.stderr == ""
 
 
-def test_cli_accepts_named_port_from_positional_record_constructor(files):
-    source = "from typing import NamedTuple\n\nclass Status(NamedTuple):\n    ready: bool\n\ndef setup():"
-    replace(files["source"], "def setup():", source)
-    replace(files["source"], 'result = {"ready": True}', "result = Status(True)")
+def test_cli_does_not_resolve_output_from_constructor_expression(files):
+    replace(files["source"], "return SetupResult(ready)", "return Status(ready)")
     result = run_map(files)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout == "校验通过\n"
-    assert result.stderr == ""
+    assert (result.returncode, result.stdout, result.stderr) == (0, "校验通过\n", "")
 
 
 @pytest.mark.parametrize(
@@ -696,8 +776,7 @@ def test_cli_accepts_named_port_from_positional_record_constructor(files):
 def test_cli_native_reports_extra_or_unverified_parameters(files, parameter, message):
     native = files["source"].with_name("impl.cu")
     native.write_text(f"bool setup({parameter}) {{ return true; }}\n", encoding="utf-8")
-    replace(files["map"], "../src/实现.py::setup", "../src/impl.cu::setup")
-    replace(files["map"], "| 输出 | 就绪 | ready |", "| 输出 | 就绪 | return |")
+    make_native_setup(files)
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert message in result.stdout

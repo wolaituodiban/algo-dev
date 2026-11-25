@@ -5,14 +5,15 @@
 ## A0 WorkfrontSweep
 
 函数：`../solver/workfront_sweep.py::workfront_sweep`
+dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 预算函数：`../solver/workfront_sweep.py::workfront_sweep_budget`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 图 | `graph` |
 | 输入 | 起点 | `source` |
 | 输入 | 终点 | `target` |
-| 输出 | 路径 | `return` |
+| 输出 | 路径 | `path` |
 
 | 试金石 | 单元测试 |
 |---|---|
@@ -28,16 +29,17 @@
 ## A1 RelaxFrontier
 
 函数：`../solver/relax_frontier.py::relax_frontier`
+dataclass：`../solver/relax_frontier.py::RelaxFrontierResult`
 预算函数：`../solver/relax_frontier.py::relax_frontier_budget`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 图 | `graph` |
 | 输入 | 距离 | `distance` |
 | 输入 | 父指针 | `parent` |
 | 输入 | 前沿 | `frontier` |
-| 输出 | 距离 | `return[0]` |
-| 输出 | 父指针 | `return[1]` |
+| 输出 | 距离 | `distance` |
+| 输出 | 父指针 | `parent` |
 
 | 试金石 | 单元测试 |
 |---|---|
@@ -51,9 +53,10 @@
 ## A2 ReconstructPathImpl
 
 函数：`../solver/reconstruct_path.py::reconstruct_path_impl`
+dataclass：`../solver/reconstruct_path.py::ReconstructPathResult`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 父指针 | `parent` |
 | 输入 | 终点 | `target` |
-| 输出 | 路径 | `return` |
+| 输出 | 路径 | `path` |

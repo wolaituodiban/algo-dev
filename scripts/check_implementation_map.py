@@ -27,6 +27,7 @@ else:
 DIRECTIONS = ("输入", "输出")
 ALGORITHM_NUMBER = r"\d+(?:\.\d+)*"
 MAP_HEADER = ["方向", "方案变量", "代码变量"]
+PYTHON_MAP_HEADER = ["方向", "方案变量", "形参 / dataclass属性名称"]
 TEST_HEADER = ["试金石", "单元测试"]
 MAX_MEMORY_ROLES = ("预算字节对拍", "上限成功", "下限指定错误")
 TOUCHSTONE_TITLE = re.compile(r"- \*\*(金\d+)\*\*")
@@ -256,6 +257,9 @@ class Binding:
     algorithm: str
     source: Path | None = None
     function: str = ""
+    header: list[str] | None = None
+    result_class: tuple[Path, str] | None = None
+    result_class_found: bool = False
     variables: list[VariableBinding] = field(default_factory=list)
     tests: list[TestEntry] = field(default_factory=list)
     budget: tuple[Path, str] | None = None
@@ -269,6 +273,15 @@ def function_location(directory: Path, value: str, context: str) -> tuple[Path, 
     if not delimiter or not all(part.isidentifier() for part in re.split(r"\.|::", function)):
         raise ValueError(f"{context} 的函数位置无效：{target!r}")
     return resolve_path(directory, unquote(source_name.strip()), context), function.replace("::", ".")
+
+
+def class_location(directory: Path, value: str, context: str) -> tuple[Path, str]:
+    target = unquote(value.strip())
+    source_name, delimiter, class_name = target.partition("::")
+    class_name = unquote(class_name.strip())
+    if not delimiter or not all(part.isidentifier() for part in class_name.split(".")):
+        raise ValueError(f"{context} 的类位置无效：{target!r}")
+    return resolve_path(directory, unquote(source_name.strip()), context), class_name
 
 
 def read_test_table(binding: Binding, path: Path, lines: list[str], first_line: int) -> None:
@@ -327,7 +340,10 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
     separator_found = False
     last_table_line = None
     target_found = False
+    target_line = None
+    result_class_line = None
     budget_found = False
+    budget_line = None
     seen = set()
     for line_number, line in enumerate(lines, start=first_line):
         if not line.strip():
@@ -345,6 +361,22 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
                 except (OSError, RuntimeError, ValueError) as error:
                     binding.problems.append(f"{context}：{error}")
             budget_found = True
+            budget_line = line_number
+            continue
+        result_class = re.match(r"^\s*dataclass[:：](.*)$", line)
+        if result_class:
+            context = f"{algorithm} dataclass"
+            if not target_found or header_found:
+                binding.problems.append(f"{path} 第 {line_number} 行：{context} 应在函数位置之后、映射表之前")
+            if binding.result_class_found:
+                binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 重复登记 dataclass")
+            else:
+                try:
+                    binding.result_class = class_location(path.parent, result_class.group(1), context)
+                except (OSError, RuntimeError, ValueError) as error:
+                    binding.problems.append(f"{path} 第 {line_number} 行：{error}")
+            binding.result_class_found = True
+            result_class_line = line_number
             continue
         target = re.match(r"^\s*函数[:：](.*)$", line)
         if target:
@@ -355,6 +387,7 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
                     binding.source, binding.function = function_location(path.parent, target.group(1), algorithm)
                 except (OSError, RuntimeError, ValueError) as error:
                     binding.problems.append(f"{path} 第 {line_number} 行：{error}")
+                target_line = line_number
             target_found = True
             continue
         cells = table_cells(line)
@@ -364,11 +397,13 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
         if last_table_line is not None and line_number != last_table_line + 1:
             binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 映射表不连续")
         last_table_line = line_number
-        if cells == MAP_HEADER:
+        if cells in (MAP_HEADER, PYTHON_MAP_HEADER):
             if not target_found:
                 binding.problems.append(f"{path} 第 {line_number} 行：{algorithm} 映射表应在函数位置之后")
             if header_found:
-                binding.problems.append(f"{algorithm} 第 {line_number} 行重复方向、方案变量、代码变量表头")
+                binding.problems.append(f"{algorithm} 第 {line_number} 行重复映射表表头")
+            else:
+                binding.header = cells
             header_found = True
         elif is_separator(cells):
             if not header_found:
@@ -394,8 +429,21 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
             seen.add((direction, name))
     if not target_found:
         binding.problems.append(f"{algorithm} 缺少 函数：相对源码路径::限定函数名")
+    is_python = binding.source is not None and binding.source.suffix.lower() in {".py", ".pyw"}
+    expected_header = PYTHON_MAP_HEADER if is_python else MAP_HEADER
+    if is_python:
+        if not binding.result_class_found:
+            binding.problems.append(f"{algorithm} 缺少 dataclass：相对源码路径::限定类名")
+        if result_class_line is not None and target_line is not None and result_class_line < target_line:
+            binding.problems.append(f"{algorithm} dataclass 应登记在函数位置之后")
+        if budget_line is not None and result_class_line is not None and budget_line < result_class_line:
+            binding.problems.append(f"{algorithm} dataclass 应登记在预算函数之前")
+    elif binding.result_class_found:
+        binding.problems.append(f"{algorithm} 非 Python A 过程不能登记 dataclass")
     if not header_found:
-        binding.problems.append(f"{binding.algorithm} 缺少表头：{' | '.join(MAP_HEADER)}")
+        binding.problems.append(f"{binding.algorithm} 缺少表头：{' | '.join(expected_header)}")
+    elif binding.header != expected_header:
+        binding.problems.append(f"{binding.algorithm} 映射表表头应为 {' | '.join(expected_header)}")
     elif not separator_found:
         binding.problems.append(f"{binding.algorithm} 缺少有效的三列表格分隔行")
 
@@ -491,59 +539,6 @@ def overlaps(left: Position, right: Position) -> bool:
     return left[:length] == right[:length]
 
 
-def python_return_aliases(definition: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, set[Position]]:
-    nodes = list(local_nodes(ast.Module(body=definition.body)))
-    writes = Counter(node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load))
-    assignments = {}
-    for statement in definition.body:
-        if isinstance(statement, ast.Assign):
-            targets = statement.targets
-        elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-            targets = [statement.target]
-        else:
-            continue
-        for target in targets:
-            if isinstance(target, ast.Name) and writes[target.id] == 1:
-                assignments[target.id] = statement.value
-
-    names = defaultdict(set)
-
-    def add_field(field_name: str | int, value: ast.expr, parent: Position, active: set[str]) -> None:
-        position = (*parent, field_name)
-        if parent == ("return",) and isinstance(field_name, str):
-            names[field_name].add(position)
-        visit(value, position, active)
-
-    def visit(value: ast.expr, position: Position, active: set[str]) -> None:
-        if isinstance(value, ast.Name):
-            names[value.id].add(position)
-            if value.id in assignments and value.id not in active:
-                replacement = assignments[value.id]
-                if isinstance(replacement, (ast.Call, ast.Dict, ast.IfExp, ast.List, ast.Name, ast.Tuple)):
-                    visit(replacement, position, active | {value.id})
-        elif isinstance(value, ast.IfExp):
-            visit(value.body, position, active)
-            visit(value.orelse, position, active)
-        elif isinstance(value, (ast.Tuple, ast.List)):
-            for index, element in enumerate(value.elts):
-                if isinstance(element, ast.Starred):
-                    break
-                visit(element, (*position, index), active)
-        elif isinstance(value, ast.Dict):
-            for key, element in zip(value.keys, value.values):
-                if isinstance(key, ast.Constant) and isinstance(key.value, (str, int)):
-                    add_field(key.value, element, position, active)
-        elif isinstance(value, ast.Call):
-            for keyword in value.keywords:
-                if keyword.arg is not None:
-                    add_field(keyword.arg, keyword.value, position, active)
-
-    for node in nodes:
-        if isinstance(node, ast.Return) and node.value is not None:
-            visit(node.value, ("return",), set())
-    return names
-
-
 @dataclass
 class SourceInterface:
     line: int
@@ -623,6 +618,10 @@ def selectors_for(binding: Binding) -> dict[str, set[Position]]:
     for row in binding.variables:
         if row.problems:
             continue
+        if (binding.source is not None and binding.source.suffix.lower() in {".py", ".pyw"}
+                and row.direction == "输出" and IDENTIFIER.fullmatch(row.code) is None):
+            row.problems.append("输出应填写返回 dataclass 的顶层裸字段名")
+            continue
         if SELECTOR.fullmatch(row.code) is None:
             row.problems.append("代码变量格式无效，无法静态确认派生表达式或该位置")
             continue
@@ -647,20 +646,14 @@ def load_source(path: Path, sources: dict[Path, ast.Module | str]) -> ast.Module
 
 def inspect_source(
     path: Path, function: str, selectors: dict[str, set[Position]], sources: dict[Path, ast.Module | str],
+    *, result_class: tuple[Path, str] | None = None,
 ) -> SourceInterface:
     source = load_source(path, sources)
     if isinstance(source, str):
         return native_interface(path, source, function)
     definition = python_function(source, function)
-    aliases = python_return_aliases(definition)
-    output_positions = set(selectors["输出"])
-    for parts in output_positions:
-        selectors["输出"].update((*alias, *parts[1:]) for alias in aliases.get(parts[0], ()))
-    ports, unresolved = python_inventory(path, source, definition, function, selectors)
-    for port in ports["输出"]:
-        if port[0] == "return" and len(port) >= 2 and isinstance(port[1], str):
-            aliases[port[1]].add(port[:2])
-    return SourceInterface(definition.lineno, ports, unresolved, aliases)
+    ports, errors = python_inventory(path, source, definition, function, selectors, result_class=result_class)
+    return SourceInterface(definition.lineno, ports, errors, {})
 
 
 def format_position(position: Position) -> str:
@@ -754,6 +747,11 @@ def budget_errors(
 
 
 def resolve_rows(binding: Binding, interface: SourceInterface | None) -> None:
+    python_result = (
+        binding.source is not None
+        and binding.source.suffix.lower() in {".py", ".pyw"}
+        and binding.result_class is not None
+    )
     for row in binding.variables:
         if not row.locations:
             continue
@@ -775,12 +773,17 @@ def resolve_rows(binding: Binding, interface: SourceInterface | None) -> None:
             options = ", ".join(sorted(map(format_position, row.locations)))
             row.problems.append(f"代码位置存在多个可能的返回别名：{options}")
         if not row.locations <= port_set:
-            contained = {port for port in port_set if any(overlaps(port, part) for part in row.locations)}
-            if contained:
-                options = ", ".join(sorted(map(format_position, contained)))
-                row.problems.append(f"未与源码的单一端口精确对应；相关端口：{options}")
+            if (python_result and row.direction == "输出" and not interface.unresolved["输出"]
+                    and len(row.locations) == 1):
+                field_name = next(iter(row.locations))[0]
+                row.problems.append(f"{binding.result_class[1]} 未声明字段 {field_name}")
             else:
-                row.problems.append(f"在 {binding.function} 中找不到可静态确认的对应位置")
+                contained = {port for port in port_set if any(overlaps(port, part) for part in row.locations)}
+                if contained:
+                    options = ", ".join(sorted(map(format_position, contained)))
+                    row.problems.append(f"未与源码的单一端口精确对应；相关端口：{options}")
+                else:
+                    row.problems.append(f"在 {binding.function} 中找不到可静态确认的对应位置")
         for previous in visited[row.direction]:
             if any(overlaps(left, right) for left in row.locations for right in previous.locations):
                 row.problems.append(f"与 {previous.name} → {previous.code} 占用同一或相互包含的位置")
@@ -813,9 +816,17 @@ def interface_errors(
                     errors.append(f"{context}：不匹配（{'；'.join(details)}）")
                 else:
                     unmatched.difference_update(row.locations)
-        for port in sorted(unmatched, key=format_position):
-            errors.append(f"{algorithm} {direction} — → {format_position(port)}"
-                          "：额外源码端口（无有效方案映射）")
+        if not unresolved:
+            for port in sorted(unmatched, key=format_position):
+                if (direction == "输出" and binding.result_class is not None
+                        and binding.source is not None
+                        and binding.source.suffix.lower() in {".py", ".pyw"}):
+                    errors.append(
+                        f"{algorithm} {binding.result_class[1]}.{format_position(port)} 未映射"
+                    )
+                else:
+                    errors.append(f"{algorithm} {direction} — → {format_position(port)}"
+                                  "：额外源码端口（无有效方案映射）")
         for problem in unresolved:
             errors.append(f"{algorithm} {direction} 无法静态确认：{problem}")
     for row in binding.variables:
@@ -899,7 +910,10 @@ def check_map(path: Path) -> list[str]:
         interface = None
         if binding.source is not None:
             try:
-                interface = inspect_source(binding.source, binding.function, selectors, sources)
+                interface = inspect_source(
+                    binding.source, binding.function, selectors, sources,
+                    result_class=binding.result_class,
+                )
             except (OSError, SyntaxError, ValueError, RecursionError) as error:
                 target = f"{binding.source}::{binding.function}"
                 binding.problems.append(f"{algorithm} {target} 无法静态确认函数接口：{error}")

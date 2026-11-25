@@ -5,15 +5,16 @@
 ## A0 EvaluatePath
 
 函数：`../verifier/shortest_path_verifier_example.py::evaluate_path`
+dataclass：`../verifier/shortest_path_verifier_example.py::EvaluatePathResult`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 通行网络 | `graph` |
 | 输入 | 边权 | `weights` |
 | 输入 | 候选路径 | `path` |
-| 输出 | 路径长度 | `return[0]` |
-| 输出 | 约束判定 | `return[1]` |
-| 输出 | 无候选状态 | `return[2]` |
+| 输出 | 路径长度 | `length` |
+| 输出 | 约束判定 | `constraint_satisfied` |
+| 输出 | 无候选状态 | `no_candidate` |
 
 | 试金石 | 单元测试 |
 |---|---|
@@ -25,12 +26,13 @@
 ## A1 HasDuplicatePrefix
 
 函数：`../verifier/shortest_path_verifier_example.py::has_duplicate_prefix`
+dataclass：`../verifier/shortest_path_verifier_example.py::HasDuplicatePrefixResult`
 
-| 方向 | 方案变量 | 代码变量 |
+| 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
 | 输入 | 候选路径 | `path` |
 | 输入 | 检查位置 | `index` |
-| 输出 | 重复判定 | `return` |
+| 输出 | 重复判定 | `duplicate` |
 
 | 试金石 | 单元测试 |
 |---|---|

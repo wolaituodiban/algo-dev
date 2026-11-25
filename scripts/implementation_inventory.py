@@ -13,9 +13,6 @@ Position = tuple[str | int, ...]
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 SCOPES = (*FUNCTIONS, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-RETURN = ("return",)
-
-
 def _local_nodes(node: ast.AST) -> Iterator[ast.AST]:
     for child in ast.iter_child_nodes(node):
         yield child
@@ -113,6 +110,10 @@ class Source:
         return (*self.imports.get(base, (base,)), *tail)
 
 
+ClassRef = tuple[Source, str, ast.ClassDef]
+FieldSpec = tuple[Source, ast.AST, str]
+
+
 def _builtin(source: Source, name: str, local_names: Collection[str]) -> str:
     root = name.split(".", 1)[0]
     if root in local_names or root in source.symbols:
@@ -147,6 +148,10 @@ class Sources:
     def __init__(self, path: Path, tree: ast.Module) -> None:
         self.source = Source(path.resolve(), tree)
         self.cache: dict[Path, Source | None] = {self.source.path: self.source}
+        self.mro_cache: dict[tuple[Path, str], list[ClassRef] | None] = {}
+        self.field_cache: dict[
+            tuple[Path, str], tuple[dict[str, FieldSpec], bool] | None,
+        ] = {}
 
     def _load(self, path: Path) -> Source | None:
         path = path.resolve()
@@ -183,6 +188,286 @@ class Sources:
             if any((root / marker).exists() for marker in (".git", "pyproject.toml")):
                 break
         return None
+
+    def _class_member(
+        self, source: Source, node: ast.ClassDef, name: str, tail: list[str],
+    ) -> tuple[Source, str, ast.ClassDef] | None:
+        for part in tail:
+            matches = [item for item in node.body
+                       if isinstance(item, ast.ClassDef) and item.name == part]
+            if len(matches) != 1:
+                return None
+            node = matches[0]
+            name = f"{name}.{part}"
+        return source, name, node
+
+    def _definition_class(
+        self, source: Source, name: str, definition: ast.AST, tail: list[str], seen: frozenset,
+    ) -> tuple[Source, str, ast.ClassDef] | None:
+        if isinstance(definition, ast.ClassDef):
+            return self._class_member(source, definition, name, tail)
+        if isinstance(definition, ast.AnnAssign):
+            definition = definition.value
+        if isinstance(definition, ast.expr):
+            found = self.resolve_class(source, definition, seen)
+            if found and tail:
+                return self._class_member(found[0], found[2], found[1], tail)
+            return found
+        return None
+
+    def _lookup_class(
+        self, source: Source, name: str, seen: frozenset = frozenset(),
+    ) -> tuple[Source, str, ast.ClassDef] | None:
+        base, *tail = name.split(".")
+        key = (source.path, name)
+        if key in seen:
+            return None
+        seen = seen | {key}
+        if base in source.symbols:
+            return self._definition_class(source, base, source.symbols[base], tail, seen)
+        if base not in source.imports:
+            return None
+        parts = source.qualify(name)
+        if parts and parts[0].startswith("."):
+            level = len(parts[0])
+            if level > len(source.path.parents):
+                return None
+            roots = (source.path.parents[level - 1],)
+            parts = parts[1:]
+        else:
+            roots = source.path.parents
+        for root in roots:
+            for boundary in range(len(parts) - 1, -1, -1):
+                module_parts, member_parts = parts[:boundary], parts[boundary:]
+                module = root.joinpath(*module_parts) if module_parts else root
+                candidates = ((module.with_suffix(".py"), module / "__init__.py")
+                              if module_parts else (root / "__init__.py",))
+                for candidate in candidates:
+                    if not candidate.is_file() or not (loaded := self._load(candidate)):
+                        continue
+                    found = self._lookup_class(loaded, ".".join(member_parts), seen)
+                    if found:
+                        return found
+            if any((root / marker).exists() for marker in (".git", "pyproject.toml")):
+                break
+        return None
+
+    def resolve_class(
+        self, source: Source, annotation: ast.AST | None, seen: frozenset = frozenset(),
+    ) -> tuple[Source, str, ast.ClassDef] | None:
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval").body
+            except SyntaxError:
+                return None
+        if isinstance(annotation, ast.Subscript):
+            annotation = annotation.value
+        if not isinstance(annotation, (ast.Name, ast.Attribute)):
+            return None
+        return self._lookup_class(source, _name(annotation), seen)
+
+    def class_at(
+        self, path: Path, name: str,
+    ) -> tuple[Source, str, ast.ClassDef] | None:
+        source = self._load(path)
+        return self._lookup_class(source, name) if source else None
+
+    @staticmethod
+    def _decorated_dataclass(source: Source, node: ast.ClassDef) -> bool:
+        return any(Sources._imported_as(
+            source, _name(item.func if isinstance(item, ast.Call) else item),
+            ("dataclasses", "dataclass"),
+        ) for item in node.decorator_list)
+
+    @staticmethod
+    def _imported_as(source: Source, name: str, qualified: tuple[str, ...]) -> bool:
+        root = name.split(".", 1)[0]
+        if root not in source.imports or root in source.symbols:
+            return False
+        if source.qualify(name) != qualified:
+            return False
+        module = qualified[0]
+        for directory in source.path.parents:
+            if (directory / f"{module}.py").is_file() or (directory / module).is_dir():
+                return False
+            if any((directory / marker).exists() for marker in (".git", "pyproject.toml")):
+                break
+        return True
+
+    @staticmethod
+    def _field_marker(source: Source, annotation: ast.AST) -> str:
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval").body
+            except SyntaxError:
+                return ""
+        marker = annotation.value if isinstance(annotation, ast.Subscript) else annotation
+        name = _name(marker)
+        if any(Sources._imported_as(source, name, item)
+               for item in (("typing", "ClassVar"), ("typing_extensions", "ClassVar"))):
+            return "classvar"
+        if Sources._imported_as(source, name, ("dataclasses", "InitVar")):
+            return "initvar"
+        if Sources._imported_as(source, name, ("dataclasses", "KW_ONLY")):
+            return "kw_only"
+        return ""
+
+    @staticmethod
+    def _known_empty_base(source: Source, expression: ast.AST) -> bool:
+        base = expression.value if isinstance(expression, ast.Subscript) else expression
+        name = _name(base)
+        if name == "object" and name not in source.symbols and name not in source.imports:
+            return True
+        builtins = {"BaseException", "Exception", "RuntimeError", "ValueError", "TypeError",
+                    "list", "dict", "tuple", "set", "frozenset", "int", "str", "float"}
+        if name in builtins and name not in source.symbols and name not in source.imports:
+            return True
+        return any(Sources._imported_as(source, name, item) for item in (
+            ("builtins", "object"), ("typing", "Generic"),
+            ("typing_extensions", "Generic"), ("typing", "Protocol"),
+            ("typing_extensions", "Protocol"), ("abc", "ABC"),
+        ))
+
+    @staticmethod
+    def _class_key(info: ClassRef) -> tuple[Path, str]:
+        return info[0].path, info[1]
+
+    def _class_mro(self, info: ClassRef, active: frozenset = frozenset()) -> list[ClassRef] | None:
+        key = self._class_key(info)
+        if key in active:
+            return None
+        if key in self.mro_cache:
+            cached = self.mro_cache[key]
+            return None if cached is None else list(cached)
+        active = active | {key}
+        source, _, node = info
+        bases = []
+        for expression in node.bases:
+            if self._known_empty_base(source, expression):
+                continue
+            base = self.resolve_class(source, expression)
+            if base is None:
+                self.mro_cache[key] = None
+                return None
+            bases.append(base)
+        sequences = []
+        for base in bases:
+            mro = self._class_mro(base, active)
+            if mro is None:
+                self.mro_cache[key] = None
+                return None
+            sequences.append(mro)
+        sequences.append(list(bases))
+        result = [info]
+        while any(sequences):
+            tail_keys = {self._class_key(item) for other in sequences for item in other[1:]}
+            candidate = next((sequence[0] for sequence in sequences
+                              if sequence and self._class_key(sequence[0]) not in tail_keys), None)
+            if candidate is None:
+                self.mro_cache[key] = None
+                return None
+            result.append(candidate)
+            candidate_key = self._class_key(candidate)
+            sequences = [sequence[1:] if sequence and self._class_key(sequence[0]) == candidate_key
+                         else sequence for sequence in sequences]
+        self.mro_cache[key] = list(result)
+        return result
+
+    @staticmethod
+    def _has_nested_annotation(node: ast.AST) -> bool:
+        stack = list(ast.iter_child_nodes(node))
+        while stack:
+            child = stack.pop()
+            if isinstance(child, SCOPES):
+                continue
+            if isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name):
+                return True
+            stack.extend(ast.iter_child_nodes(child))
+        return False
+
+    @staticmethod
+    def _uses_annotations_name(node: ast.AST) -> bool:
+        stack = list(ast.iter_child_nodes(node))
+        while stack:
+            child = stack.pop()
+            if isinstance(child, SCOPES):
+                continue
+            if isinstance(child, ast.Name) and child.id == "__annotations__":
+                return True
+            stack.extend(ast.iter_child_nodes(child))
+        return False
+
+    def _declared_fields(self, source: Source, node: ast.ClassDef) -> dict[str, FieldSpec] | None:
+        if any(not isinstance(statement, SCOPES) and self._uses_annotations_name(statement)
+               for statement in node.body):
+            return None
+        fields: dict[str, FieldSpec] = {}
+        kw_only_count = 0
+        controls = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith,
+                    ast.Try, ast.TryStar, ast.Match)
+        for statement in node.body:
+            if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+                marker = self._field_marker(source, statement.annotation)
+                if marker == "kw_only":
+                    kw_only_count += 1
+                    continue
+                fields[statement.target.id] = (source, statement.annotation, marker or "field")
+            elif isinstance(statement, controls) and self._has_nested_annotation(statement):
+                return None
+        if kw_only_count > 1:
+            return None
+        return fields
+
+    def _field_map(self, info: ClassRef, active: frozenset = frozenset()) -> tuple[dict[str, FieldSpec], bool] | None:
+        key = self._class_key(info)
+        if key in active:
+            return None
+        if key in self.field_cache:
+            cached = self.field_cache[key]
+            return None if cached is None else (dict(cached[0]), cached[1])
+        active = active | {key}
+        mro = self._class_mro(info)
+        if mro is None:
+            self.field_cache[key] = None
+            return None
+        source, _, node = info
+        if not self._decorated_dataclass(source, node):
+            for base in mro[1:]:
+                inherited = self._field_map(base, active)
+                if inherited is None:
+                    self.field_cache[key] = None
+                    return None
+                if inherited[1]:
+                    self.field_cache[key] = (dict(inherited[0]), True)
+                    return inherited
+            self.field_cache[key] = ({}, False)
+            return {}, False
+
+        fields: dict[str, FieldSpec] = {}
+        for base in reversed(mro[1:]):
+            inherited = self._field_map(base, active)
+            if inherited is None:
+                self.field_cache[key] = None
+                return None
+            if inherited[1]:
+                fields.update(inherited[0])
+        own = self._declared_fields(source, node)
+        if own is None:
+            self.field_cache[key] = None
+            return None
+        fields.update(own)
+        self.field_cache[key] = (dict(fields), True)
+        return fields, True
+
+    def dataclass_fields(
+        self, source: Source, node: ast.ClassDef, name: str | None = None,
+    ) -> dict[str, tuple[Source, ast.AST]] | None:
+        field_map = self._field_map((source, name or node.name, node))
+        if field_map is None or not field_map[1]:
+            return None
+        return {field_name: (field_source, annotation)
+                for field_name, (field_source, annotation, kind) in field_map[0].items()
+                if kind == "field"}
 
     def annotation(self, source: Source, node: ast.AST | None, seen: frozenset = frozenset()) -> Shape:
         if node is None:
@@ -227,25 +512,35 @@ class Sources:
             return Shape(COLLECTIONS[canonical])
         if canonical in {"None", "NoneType"}:
             return NONE
-        if (source.path, name) in seen or not name or (found := self.symbol(source, name)) is None:
+        if (source.path, name) in seen or not name:
+            return UNKNOWN
+        if class_ref := self._lookup_class(source, name):
+            if (class_ref[0].path, class_ref[1]) in seen:
+                return UNKNOWN
+            seen = seen | {(class_ref[0].path, class_ref[1])}
+            return self._record(class_ref[0], class_ref[2], seen, class_ref[1])
+        if (found := self.symbol(source, name)) is None:
             return UNKNOWN
         owner, definition = found
         seen = seen | {(source.path, name)}
-        if isinstance(definition, ast.ClassDef):
-            return self._record(owner, definition, seen)
         if isinstance(definition, ast.AnnAssign):
             return self.annotation(owner, definition.value, seen)
         if isinstance(definition, ast.expr):
             return self.annotation(owner, definition, seen)
         return UNKNOWN
 
-    def _record(self, source: Source, node: ast.ClassDef, seen: frozenset) -> Shape:
-        is_dataclass = any(
-            source.qualify(_name(item.func if isinstance(item, ast.Call) else item)) == ("dataclasses", "dataclass")
-            for item in node.decorator_list
-        )
+    def _record(
+        self, source: Source, node: ast.ClassDef, seen: frozenset, name: str,
+    ) -> Shape:
+        fields = self.dataclass_fields(source, node, name)
+        if fields is not None:
+            return _structured(
+                "record",
+                ((name, self.annotation(owner, annotation, seen))
+                 for name, (owner, annotation) in fields.items()),
+            )
         named_tuple = {("typing", "NamedTuple"), ("typing_extensions", "NamedTuple")}
-        if not is_dataclass and not any(source.qualify(_name(base)) in named_tuple for base in node.bases):
+        if not any(source.qualify(_name(base)) in named_tuple for base in node.bases):
             return UNKNOWN
         fields = {}
         for base in reversed(node.bases):
@@ -255,19 +550,9 @@ class Sources:
             if shape.kind != "record":
                 return UNKNOWN
             fields.update(shape.children)
-        exclusions = {"ClassVar", "InitVar", "KW_ONLY"}
         for item in node.body:
             if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                annotation = item.annotation
-                marker = annotation.value if isinstance(annotation, ast.Subscript) else annotation
-                if isinstance(marker, ast.Constant) and isinstance(marker.value, str):
-                    marker_name = marker.value.partition("[")[0]
-                else:
-                    marker_name = _name(marker)
-                if source.qualify(marker_name)[-1] in exclusions:
-                    fields.pop(item.target.id, None)
-                else:
-                    fields[item.target.id] = self.annotation(source, annotation, seen)
+                fields[item.target.id] = self.annotation(source, item.annotation, seen)
         return _structured("record", iter(fields.items()))
 
 
@@ -352,10 +637,8 @@ class Interface:
     def __init__(self, sources: Sources) -> None:
         self.sources = sources
         self.source = sources.source
-        self.returns: list[tuple[int, Shape]] = []
         self.reads: dict[Position, set[str]] = {}
         self.input_unknown: set[Position] = set()
-        self.unresolved_returns: set[int] = set()
 
     def _call(self, node: ast.Call, env: dict[str, Value]) -> Shape:
         name = _name(node.func)
@@ -576,11 +859,6 @@ class Interface:
             if isinstance(statement, ast.Return):
                 if statement.value is not None:
                     self.observe(statement.value, env)
-                value = self.value(statement.value, env) if statement.value is not None else Value(NONE)
-                shape = DATA if value.shape == UNKNOWN and len(value.origin) == 1 and isinstance(
-                    statement.value, ast.Name,
-                ) else value.shape
-                self.returns.append((statement.lineno, shape))
                 return None
             if isinstance(statement, ast.Raise):
                 return None
@@ -608,8 +886,6 @@ class Interface:
                     return None
                 continue
             if isinstance(statement, (ast.Try, ast.TryStar, ast.Match)):
-                # General exception and pattern control flow can change reaching definitions.
-                self.unresolved_returns.add(statement.lineno)
                 for child in ast.iter_child_nodes(statement):
                     if isinstance(child, ast.stmt):
                         self.suite([child], env)
@@ -659,17 +935,13 @@ def _location(position: Position) -> str:
                    for i, part in enumerate(position))
 
 
-def _ports(
-    shape: Shape, position: Position, selectors: set[Position], errors: list[str],
-    *, known_value: bool = False, expand: bool = False, inputs: Interface | None = None,
+def _input_ports(
+    shape: Shape, position: Position, selectors: set[Position], errors: list[str], inputs: Interface,
 ) -> set[Position]:
-    requested = any(len(path) > len(position) and path[:len(position)] == position for path in selectors)
-    if not requested and not expand:
-        if not known_value and shape.kind in {"unknown", "conflict"}:
-            errors.append(f"{_location(position)} 的实际结构无法静态确定")
+    if not any(len(path) > len(position) and path[:len(position)] == position for path in selectors):
         return {position}
     children = shape.children
-    if not children and requested and inputs is not None and shape == UNKNOWN:
+    if not children and shape == UNKNOWN:
         children = tuple((name, UNKNOWN) for name in sorted(inputs.reads.get(position, ())))
         if position in inputs.input_unknown:
             errors.append(f"{_location(position)} 存在动态属性读取，无法证明字段全集")
@@ -680,55 +952,70 @@ def _ports(
     if children:
         ports = set()
         for key, child in children:
-            ports.update(_ports(child, (*position, key), selectors, errors, known_value=True, inputs=inputs))
+            ports.update(_input_ports(child, (*position, key), selectors, errors, inputs))
         return ports
-    if requested and shape.kind not in {"tuple", "list", "dict", "record"}:
+    if shape.kind not in {"tuple", "list", "dict", "record"}:
         errors.append(f"{_location(position)} 未知或没有可枚举的子端口")
-    if position == RETURN and shape.kind in {"none", "unknown", "opaque", "dynamic", "conflict", "maybe-none"}:
-        return set()
     return {position}
+
+
+def _has_typechecked(source: Source, definition: Function) -> bool:
+    for decorator in definition.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if Sources._imported_as(source, _name(target), ("typeguard", "typechecked")):
+            return True
+    return False
 
 
 def python_inventory(
     source_path: Path, tree: ast.Module, definition: Function, function: str,
-    selectors: dict[str, set[Position]],
+    selectors: dict[str, set[Position]], *, result_class: tuple[Path, str] | None = None,
 ) -> tuple[dict[str, set[Position]], dict[str, list[str]]]:
-    """Return source-derived input/output positions and reasons completeness is unknown.
-
-    A selector can open a record at a different depth. Its field names never
-    contribute to the inventory. Only the checked source and local declarations do.
-    """
+    """Enumerate input fields and a registered dataclass result without imports."""
     sources = Sources(source_path, tree)
     args = definition.args
     receiver = _receiver(tree, definition, sources.source)
-    annotations = {arg.arg: sources.annotation(sources.source, arg.annotation)
-                   for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-    interface = Interface(sources)
-    env = {name: Value(shape, (name,)) for name, shape in annotations.items()}
+    parameters = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    if args.vararg is not None:
+        parameters.append(args.vararg)
+    if args.kwarg is not None:
+        parameters.append(args.kwarg)
+    annotations = {arg.arg: sources.annotation(sources.source, arg.annotation) for arg in parameters}
     errors: dict[str, list[str]] = {"输入": [], "输出": []}
     ports: dict[str, set[Position]] = {"输入": set(), "输出": set()}
     for argument, prefix in ((args.vararg, "*"), (args.kwarg, "**")):
         if argument is not None:
             errors["输入"].append(f"{function} 的 {prefix}{argument.arg} 没有固定调用接口")
-    if any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in _local_nodes(ast.Module(body=definition.body))):
-        errors["输出"].append(f"{function} 的生成器输出无法静态枚举")
-    if interface.suite(definition.body, env) is not None:
-        interface.returns.append((definition.end_lineno or definition.lineno, NONE))
+    if result_class is not None:
+        for argument in parameters:
+            if argument.arg != receiver and argument.annotation is None:
+                errors["输入"].append(f"{function} 的 {argument.arg} 缺少参数注解")
+        if not _has_typechecked(sources.source, definition):
+            errors["输出"].append(f"{function} 未使用真实的 typeguard.typechecked")
+        declared_result = sources.resolve_class(sources.source, definition.returns)
+        registered = sources.class_at(*result_class)
+        if registered is None:
+            errors["输出"].append(f"登记的 dataclass {result_class[0]}::{result_class[1]} 无法解析")
+        elif (result_fields := sources.dataclass_fields(
+            registered[0], registered[2], registered[1],
+        )) is None:
+            errors["输出"].append(
+                f"登记的返回类 {result_class[0]}::{result_class[1]} 不是可确认字段的 dataclass",
+            )
+        else:
+            ports["输出"] = {(name,) for name in result_fields}
+            if declared_result is None:
+                errors["输出"].append(f"{function} 的返回注解未解析到登记的 dataclass")
+            elif (declared_result[0].path, declared_result[1]) != (
+                registered[0].path, registered[1],
+            ):
+                errors["输出"].append(f"{function} 的返回注解与登记的 dataclass 身份不一致")
+    interface = Interface(sources)
+    inputs = selectors.get("输入", set())
+    if any(len(path) > 1 for path in inputs):
+        env = {name: Value(shape, (name,)) for name, shape in annotations.items()}
+        interface.suite(definition.body, env)
     for name, shape in annotations.items():
         if name != receiver:
-            ports["输入"].update(_ports(shape, (name,), selectors.get("输入", set()), errors["输入"],
-                                      known_value=True, inputs=interface))
-    declared = sources.annotation(sources.source, definition.returns)
-    layouts = []
-    for line, actual in interface.returns:
-        shape = _constrain(actual, declared)
-        details: list[str] = []
-        layout = _ports(shape, RETURN, selectors.get("输出", set()), details, expand=True)
-        errors["输出"].extend(f"第 {line} 行：{detail}" for detail in details)
-        layouts.append(layout)
-        ports["输出"].update(layout)
-    if layouts and any(layout != layouts[0] for layout in layouts[1:]):
-        errors["输出"].append(f"{function} 的正常返回分支端口结构不一致")
-    for line in sorted(interface.unresolved_returns):
-        errors["输出"].append(f"第 {line} 行的控制流使返回结构无法静态确定")
+            ports["输入"].update(_input_ports(shape, (name,), inputs, errors["输入"], interface))
     return ports, {direction: list(dict.fromkeys(details)) for direction, details in errors.items()}
