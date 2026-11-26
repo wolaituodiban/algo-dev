@@ -310,6 +310,53 @@ def test_crlf_is_not_counted_toward_line_length(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
+@pytest.mark.parametrize(("declaration", "reference"), [
+    ("$F$", "$q \\in F$"),
+    ("$P_e$", "$q \\in P_e$"),
+    ("$\\prec$", "$L \\prec L'$"),
+    ("$\\operatorname{Leaves}(T)$", "$\\mu:\\Theta\\to\\operatorname{Leaves}(T)$"),
+    ("$\\mathrm{Esc}_{fork}(T)$", "$q\\in\\mathrm{Esc}_{fork}(T)$"),
+    ("$\\partial\\widehat B_i$", "$\\partial\\widehat B_i\\text{ 无自交}$"),
+    ("$D(\\varphi)$", "$q \\in D(\\varphi)$"),
+    ("$G,\\ dir_i$", "$G,dir_i$"),
+    ("$G,\\ \\mathrm{Av}$", "$G,\\mathrm{Av}$"),
+    ("$dist(X,Y)$", "$dist(q,S_i)$"),
+    ("$arclen(p,q)$", "$arclen(q,q_e)$"),
+    ("$\\kappa(s)$", "$\\kappa_{\\gamma_{ab}}(s)$"),
+    ("$L_x(T)$", "$L_x(P)$"),
+    ("$P_e$", "$P _e$"),
+    ("$P_e$", "$P_ e$"),
+    ("$x_{i,j}$", "$x_{i ,j}$"),
+    ("$\\widehat{B}$", "$\\widehat {B}$"),
+])
+def test_symbol_reference_supports_latex_usage_forms(declaration, reference, tmp_path):
+    document = VALID_DOCUMENT.replace(
+        "| 通行网络 | $G$ | 带权图 |",
+        f"| 通行网络 | {declaration} | 带权图 |",
+        1,
+    )
+    document = document.replace("给定通行网络 $G$", f"给定通行网络 {reference}", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize(("declaration", "reference", "missing"), [
+    ("$S$", "$S_i$", "S"),
+    ("$G^1$", "G1", "G^1"),
+])
+def test_symbol_reference_does_not_overmatch(declaration, reference, missing, tmp_path):
+    document = VALID_DOCUMENT.replace(
+        "| 通行网络 | $G$ | 带权图 |",
+        f"| 通行网络 | {declaration} | 带权图 |",
+        1,
+    )
+    document = document.replace("给定通行网络 $G$", f"给定通行网络 {reference}", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "SYMBOL" in result.stdout
+    assert result.stdout.rstrip().endswith(f": {missing}")
+
+
 def test_cli_checks_multiple_documents_and_combines_status(tmp_path):
     valid = tmp_path / "valid.md"
     valid.write_text(VALID_DOCUMENT, encoding="utf-8")

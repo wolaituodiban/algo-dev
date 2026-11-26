@@ -24,6 +24,7 @@ REQUIRED_CHAPTERS = (
     "4. 算法无关性自检",
 )
 GLOSSARY_HEADER = ["术语", "符号", "精确含义"]
+LATEX_SPACING = re.compile(r"\\[ \t]+")
 
 
 def check_chapters(path, ordered):
@@ -110,12 +111,35 @@ def check_glossary(path, chapter, lines, end_line):
             print(f"GLOSSARY_TERM {path}: line {line_number}: empty term")
             status = 1
             continue
-        symbols = variable_symbol_parts(cells[1])
+        symbols = variable_symbol_parts(LATEX_SPACING.sub(" ", cells[1]))
         if not symbols:
             print(f"GLOSSARY_SYMBOL {path}: line {line_number}: missing symbol")
             status = 1
         entries.append((line_number, term, symbols))
     return status, entries
+
+
+def compact_math_whitespace(value):
+    def separator(match):
+        left = value[:match.start()].rstrip()
+        right = value[match.end():].lstrip()
+        if left and right and left[-1].isalnum() and right[0].isalnum():
+            return " "
+        return ""
+
+    return re.sub(r"\s+", separator, value)
+
+
+def symbol_pattern(normalized):
+    base, opening, _ = normalized.partition("(")
+    is_call = bool(opening and base and normalized.endswith(")"))
+    stem = base if is_call else normalized
+    left = r"(?<![^\W\d])" if stem[:1].isalnum() or stem.startswith("_") else ""
+    if is_call:
+        subscript = r"(?:_[\w]+)?" if "_" not in base else ""
+        return f"{left}{re.escape(base)}{subscript}\\s*\\("
+    right = r"(?![\w])" if normalized[-1:].isalnum() or normalized.endswith("_") else ""
+    return f"{left}{re.escape(normalized)}{right}"
 
 
 def check_file(path):
@@ -144,15 +168,16 @@ def check_file(path):
         )
         status = max(status, glossary_status)
         formalization = "\n".join(lines[ordered[2].line:ordered[3].line - 1])
-        compact_math = MATH_SPAN.sub(lambda match: re.sub(r"\s+", "", match.group()), formalization)
+        normalized_source = LATEX_SPACING.sub(" ", formalization)
+        compact_math = MATH_SPAN.sub(lambda match: compact_math_whitespace(match.group()), normalized_source)
         normalized_formalization = normalize_pseudocode_text(compact_math)
         for line_number, term, symbols in entries:
             if term not in formalization:
                 print(f"TERM {path}: line {line_number}: not referenced in chapter 3: {term}")
                 status = 1
             for symbol in symbols:
-                normalized = normalize_pseudocode_text(symbol).replace(" ", "")
-                pattern = rf"(?<![^\W\d]){re.escape(normalized)}(?![\w])"
+                normalized = normalize_pseudocode_text(compact_math_whitespace(symbol))
+                pattern = symbol_pattern(normalized)
                 if re.search(pattern, normalized_formalization) is None:
                     print(f"SYMBOL {path}: line {line_number}: not referenced in chapter 3: {symbol}")
                     status = 1
