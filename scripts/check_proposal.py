@@ -98,8 +98,11 @@ def split_sections(text: str) -> Section:
         if fence_match:
             marker = fence_match.group(1)
             if fence is None:
-                fence = marker[0]
-            elif marker[0] == fence:
+                fence = marker[0], len(marker)
+            elif marker[0] == fence[0] and re.fullmatch(
+                rf"\s*{re.escape(fence[0])}{{{fence[1]},}}[ \t]*",
+                line,
+            ):
                 fence = None
             continue
         if fence is not None:
