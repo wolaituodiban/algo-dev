@@ -47,6 +47,7 @@ PARAMETER_HEADER = ["参数", "必填", "含义"]
 STREAM_HEADER = ["来源", "事件", "流", "格式", "内容", "频率"]
 STREAM_NAMES = {"stdin", "stdout", "stderr", "—"}
 HELP_OPTIONS = {"-h", "--help"}
+PYTHON_EXECUTABLES = {"python", "python3", "python.exe", "python3.exe"}
 OPTION = re.compile(r"--?[A-Za-z_][\w-]*")
 ALGORITHM = re.compile(r"^A(\d+(?:\.\d+)*)[ \t]+(\S.*)$")
 DECLARATION = re.compile(
@@ -228,6 +229,19 @@ def command_tokens(command: str, path: Path, line: int) -> tuple[list[str], list
     return tokens, []
 
 
+def business_option_start(tokens: list[str]) -> int:
+    """Skip only the Python module invocation prefix.
+
+    方案锚点：§1.4。
+    输入：命令向量；输出：业务选项搜索起点；主要逻辑：跳过 Python 的 -m 及模块名。
+    """
+
+    executable = Path(tokens[0]).name.lower()
+    if executable in PYTHON_EXECUTABLES and len(tokens) > 2 and tokens[1] == "-m":
+        return 3
+    return 0
+
+
 def documented_options(command: str) -> dict[str, bool]:
     """Read option presence and requiredness from the command.
 
@@ -242,7 +256,7 @@ def documented_options(command: str) -> dict[str, bool]:
         return {}
     result = {}
     depth = 0
-    for token in tokens:
+    for token in tokens[business_option_start(tokens):]:
         leading = len(token) - len(token.lstrip("["))
         depth += leading
         match = OPTION.match(token.lstrip("["))
@@ -262,11 +276,16 @@ def run_cli_help(tokens: list[str]) -> tuple[str, list[str]]:
     输入：已解析命令向量；输出：帮助文本及错误；主要逻辑：同解释器、无 shell、限时执行。
     """
 
+    search_start = business_option_start(tokens)
     executable = Path(tokens[0]).name.lower()
-    if executable in {"python", "python3", "python.exe", "python3.exe"}:
+    if executable in PYTHON_EXECUTABLES:
         tokens = [sys.executable, *tokens[1:]]
     first_option = next(
-        (index for index, token in enumerate(tokens) if OPTION.match(token.lstrip("["))),
+        (
+            index
+            for index in range(search_start, len(tokens))
+            if OPTION.match(tokens[index].lstrip("["))
+        ),
         len(tokens),
     )
     arguments = [*tokens[:first_option], "--help"]

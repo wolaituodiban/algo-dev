@@ -72,10 +72,10 @@ python __SCRIPT__ verify --input <输入文件> [--verbose]
 """
 
 
-def run_cli(*paths):
+def run_cli(*paths, cwd=ROOT):
     return subprocess.run(
         [sys.executable, str(SCRIPT), *(str(path) for path in paths)],
-        cwd=ROOT,
+        cwd=cwd,
         capture_output=True,
         encoding="utf-8",
         check=False,
@@ -353,6 +353,14 @@ def test_actual_cli_requiredness_flip_is_rejected(tmp_path):
     result = run_check(tmp_path, cli=cli)
     assert result.returncode == 1
     assert "CLI_REQUIRED" in result.stdout
+
+
+def test_python_module_command_passes_help_to_subcommand(tmp_path):
+    document = VALID_DOCUMENT.replace("python __SCRIPT__", "python -m command", 1)
+    path = prepare_case(tmp_path, document)
+    result = run_cli(path, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == f"OK {path}\n"
 
 
 def test_help_execution_failure_is_rejected(tmp_path):
