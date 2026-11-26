@@ -319,8 +319,13 @@ def o_expression(cell: str) -> str | None:
     return expression if depth == 0 and expression else None
 
 
-def cost_cell_problem(cell: str, symbols: set[str] | None, used: set[str] | None = None) -> str | None:
-    if cell.strip() in {"同上", "同左", "—"}:
+def cost_cell_problem(
+    cell: str, symbols: set[str] | None, used: set[str] | None = None, allow_dash: bool = True,
+) -> str | None:
+    markers = {"同上", "同左"}
+    if allow_dash:
+        markers.add("—")
+    if cell.strip() in markers:
         return None
     expression = o_expression(cell)
     if expression is None:
@@ -333,8 +338,6 @@ def valid_cost_cell(cell: str, symbols: set[str]) -> bool:
 
 
 def bound_cell_problem(cell: str, symbols: set[str] | None, used: set[str] | None = None) -> str | None:
-    if cell.strip() in {"同上", "同左", "—"}:
-        return None
     average, separator, worst = cell.partition("；最坏：")
     if not separator or not average.startswith("平均："):
         return "expected 平均：…；最坏：…"
@@ -345,8 +348,8 @@ def bound_cell_problem(cell: str, symbols: set[str] | None, used: set[str] | Non
         problem = cost_cell_problem(average_value, symbols, reads)
         if problem:
             problems.append("average: " + problem)
-    if worst.strip() not in {"同上", "同左", "—"}:
-        problem = cost_cell_problem(worst, symbols, reads)
+    if worst.strip() not in {"同上", "同左"}:
+        problem = cost_cell_problem(worst, symbols, reads, allow_dash=False)
         if problem:
             problems.append("worst: " + problem)
     if used is not None and not problems:

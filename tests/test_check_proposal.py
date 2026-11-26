@@ -57,7 +57,7 @@ CHAPTER_FOUR = "### 4.1 返回输入 ReturnInput\n\n" + CHAPTER_THREE.replace(
 COMPLEXITY_TABLE = """|操作（来源行）|单次/单位成本|频次阶|小计|span|
 |---|---|---|---|---|
 |返回输入（A0-L1）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
-|A0整体复杂度|—|—|平均：$O(1)$；最坏：$O(1)$|同上|"""
+|A0整体复杂度|—|—|平均：$O(1)$；最坏：$O(1)$|平均：同上；最坏：同上|"""
 CHAPTER_FIVE_SECTION = CHAPTER_FOUR.replace(
     "### 4.1",
     "### 5.0",
@@ -564,15 +564,24 @@ def test_chapter_five_accepts_unestablished_average(tmp_path, capsys):
     assert output.startswith("OK ")
 
 
-def test_chapter_five_rejects_unestablished_worst(tmp_path, capsys):
+@pytest.mark.parametrize("cell", ["同上", "同左", "—"])
+def test_chapter_five_requires_average_and_worst_fields(cell, tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("平均：$O(1)$；最坏：$O(1)$", cell, 1)
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "BOUND_CELL: expected 平均：…；最坏：…" in output
+
+
+@pytest.mark.parametrize("worst", ["未建立", "—", "--", "", "无效"])
+def test_chapter_five_rejects_invalid_worst(worst, tmp_path, capsys):
     chapter = CHAPTER_FIVE.replace(
         "平均：$O(1)$；最坏：$O(1)$",
-        "平均：未建立；最坏：未建立",
+        f"平均：$O(1)$；最坏：{worst}",
         1,
     )
     status, output = run_chapter_five_check(chapter, tmp_path, capsys)
     assert status == 1
-    assert "SECTION" in output
+    assert "BOUND_CELL: worst: expected O(...) with input-scale symbols" in output
 
 
 def test_chapter_five_rejects_unregistered_symbol(tmp_path, capsys):
