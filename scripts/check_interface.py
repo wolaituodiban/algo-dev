@@ -577,8 +577,8 @@ def check_streams(
 def check_file(path: Path) -> int:
     """Check one complete interface document.
 
-    方案锚点：§1.4。
-    输入：接口文档路径；输出：进程状态码；主要逻辑：读取、结构检查、真实 CLI 与方案双向核对。
+    方案锚点：§1.4、§8。
+    输入：接口文档路径；输出：进程状态码；主要逻辑：逐章独立完成结构、真实 CLI 与方案核对。
     """
 
     try:
@@ -598,13 +598,14 @@ def check_file(path: Path) -> int:
         kind = proposal_kind(segments[0])
         if kind is None:
             errors.append(f"TITLE {path}: title must contain exactly one of 验证器 or 求解器")
-    if len(segments) == 6 and [section.title for section in ordered] == list(REQUIRED_CHAPTERS):
-        command, parameters, interface_errors = parse_interface_chapter(segments[1], ordered[0].line, path)
-        errors.extend(interface_errors)
-        if command:
-            errors.extend(check_cli(path, ordered[0].line + 1, command, parameters))
-        if kind is not None:
-            errors.extend(check_streams(path, segments[5], ordered[4].line, kind))
+    for section, segment in zip(ordered, segments[1:]):
+        if section.title == REQUIRED_CHAPTERS[0]:
+            command, parameters, interface_errors = parse_interface_chapter(segment, section.line, path)
+            errors.extend(interface_errors)
+            if command:
+                errors.extend(check_cli(path, section.line + 1, command, parameters))
+        elif section.title == REQUIRED_CHAPTERS[4] and kind is not None:
+            errors.extend(check_streams(path, segment, section.line, kind))
     for error in errors:
         print(error)
     if errors:

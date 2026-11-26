@@ -185,6 +185,49 @@ def test_chapter_whitelist_is_closed(original, replacement, code, tmp_path):
     assert code in result.stdout
 
 
+def test_missing_chapter_does_not_hide_locatable_interface_errors(tmp_path):
+    document = VALID_DOCUMENT.replace("```text", "```python", 1)
+    document = document[:document.index("## 5. 标准流与退出码")]
+    result = run_check(tmp_path, document)
+    assert result.returncode == 1
+    for code in ("MISSING", "ORDER", "INTERFACE_CONTENT"):
+        assert code in result.stdout
+
+
+def test_reordered_chapters_still_check_cli_and_algorithms(tmp_path):
+    document = VALID_DOCUMENT.replace(" [--verbose]", "", 1)
+    document = document.replace("A0 EvaluatePath", "A9 EvaluatePath", 1)
+    document = document.replace("## 3. 输出", "## 临时", 1)
+    document = document.replace("## 4. 最小输入输出示例", "## 3. 输出", 1)
+    document = document.replace("## 临时", "## 4. 最小输入输出示例", 1)
+    result = run_check(tmp_path, document)
+    assert result.returncode == 1
+    for code in ("ORDER", "CLI_COMMAND", "ALGORITHM_UNKNOWN"):
+        assert code in result.stdout
+
+
+def test_extra_chapter_does_not_hide_locatable_content_errors(tmp_path):
+    document = VALID_DOCUMENT.replace("```text", "```python", 1)
+    document = document.replace("A0 EvaluatePath", "A9 EvaluatePath", 1)
+    document = document.replace(
+        "## 2. 输入", "## 6. 额外章节\n\n额外。\n\n## 2. 输入", 1,
+    )
+    result = run_check(tmp_path, document)
+    assert result.returncode == 1
+    for code in ("EXTRA", "INTERFACE_CONTENT", "ALGORITHM_UNKNOWN"):
+        assert code in result.stdout
+
+
+def test_duplicate_chapters_are_checked_in_their_own_segments(tmp_path):
+    fifth = VALID_DOCUMENT[VALID_DOCUMENT.index("## 5. 标准流与退出码"):]
+    duplicate_fifth = fifth.replace("A0 EvaluatePath", "A9 EvaluatePath", 1)
+    document = VALID_DOCUMENT + "\n## 1. 接口\n\n重复章散文。\n\n" + duplicate_fifth
+    result = run_check(tmp_path, document)
+    assert result.returncode == 1
+    for code in ("EXTRA", "INTERFACE_CONTENT", "ALGORITHM_UNKNOWN"):
+        assert code in result.stdout
+
+
 def test_chapter_order_is_fixed(tmp_path):
     document = VALID_DOCUMENT.replace("## 3. 输出", "## 临时", 1)
     document = document.replace("## 4. 最小输入输出示例", "## 3. 输出", 1)
