@@ -6,9 +6,15 @@ import re
 import sys
 
 if __package__:
-    from .check_proposal import chapters, split_sections, table_cells, valid_preamble
+    from .check_proposal import (
+        MATH_SPAN, chapters, document_line_length_errors, normalize_pseudocode_text, split_sections, table_cells,
+        valid_preamble, variable_symbol_parts,
+    )
 else:
-    from check_proposal import chapters, split_sections, table_cells, valid_preamble
+    from check_proposal import (
+        MATH_SPAN, chapters, document_line_length_errors, normalize_pseudocode_text, split_sections, table_cells,
+        valid_preamble, variable_symbol_parts,
+    )
 
 
 REQUIRED_CHAPTERS = (
@@ -92,7 +98,7 @@ def check_glossary(path, chapter, lines, end_line):
     if not rows:
         print(f"GLOSSARY_TABLE {path}: line {run[0][0]}: missing data rows")
         status = 1
-    terms = []
+    entries = []
     for line_number, line in rows:
         cells = table_cells(line)
         if len(cells) != 3:
@@ -104,8 +110,12 @@ def check_glossary(path, chapter, lines, end_line):
             print(f"GLOSSARY_TERM {path}: line {line_number}: empty term")
             status = 1
             continue
-        terms.append((line_number, term))
-    return status, terms
+        symbols = variable_symbol_parts(cells[1])
+        if not symbols:
+            print(f"GLOSSARY_SYMBOL {path}: line {line_number}: missing symbol")
+            status = 1
+        entries.append((line_number, term, symbols))
+    return status, entries
 
 
 def check_file(path):
@@ -115,15 +125,18 @@ def check_file(path):
     except (OSError, UnicodeError) as error:
         print(f"ERROR {path}: {error}")
         return 2
+    line_errors = document_line_length_errors(path, text)
+    for error in line_errors:
+        print(error)
     ordered = chapters(root)
-    status = check_chapters(path, ordered)
+    status = max(1 if line_errors else 0, check_chapters(path, ordered))
     lines = text.splitlines()
     preamble_end = ordered[0].line - 1 if ordered else len(lines)
     if not valid_preamble("\n".join(lines[:preamble_end])):
         print(f"PREAMBLE {path}: only the document title is allowed before chapter 1")
         status = 1
     if [section.title for section in ordered] == list(REQUIRED_CHAPTERS):
-        glossary_status, terms = check_glossary(
+        glossary_status, entries = check_glossary(
             path,
             ordered[1],
             lines,
@@ -131,10 +144,18 @@ def check_file(path):
         )
         status = max(status, glossary_status)
         formalization = "\n".join(lines[ordered[2].line:ordered[3].line - 1])
-        for line_number, term in terms:
+        compact_math = MATH_SPAN.sub(lambda match: re.sub(r"\s+", "", match.group()), formalization)
+        normalized_formalization = normalize_pseudocode_text(compact_math)
+        for line_number, term, symbols in entries:
             if term not in formalization:
                 print(f"TERM {path}: line {line_number}: not referenced in chapter 3: {term}")
                 status = 1
+            for symbol in symbols:
+                normalized = normalize_pseudocode_text(symbol).replace(" ", "")
+                pattern = rf"(?<![^\W\d]){re.escape(normalized)}(?![\w])"
+                if re.search(pattern, normalized_formalization) is None:
+                    print(f"SYMBOL {path}: line {line_number}: not referenced in chapter 3: {symbol}")
+                    status = 1
     if status == 0:
         print(f"OK {path}")
     return status

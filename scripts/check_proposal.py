@@ -143,6 +143,20 @@ def split_document(text: str, sections: list[Section]) -> list[str]:
     return segments
 
 
+DOCUMENT_LINE_LIMIT = 256
+
+
+def document_line_length_errors(path: Path, text: str) -> list[str]:
+    errors = []
+    for line_number, line in enumerate(text.split("\n"), start=1):
+        size = len(line.removesuffix("\r").encode("utf-8"))
+        if size > DOCUMENT_LINE_LIMIT:
+            errors.append(
+                f"LINE_LENGTH {path}: line {line_number}: {size} bytes > {DOCUMENT_LINE_LIMIT}"
+            )
+    return errors
+
+
 def valid_preamble(segment: str) -> bool:
     lines = [line for line in segment.splitlines() if line.strip()]
     return len(lines) == 1 and re.match(r"^#(?!#)[ \t]+\S", lines[0]) is not None
@@ -1705,9 +1719,12 @@ def check_file(path: Path) -> int:
     except (OSError, UnicodeError) as error:
         print(f"ERROR {path}: {error}")
         return 2
+    line_errors = document_line_length_errors(path, text)
+    for error in line_errors:
+        print(error)
     ordered = chapters(root)
     present = {section.title for section in ordered}
-    status = 0
+    status = 1 if line_errors else 0
     for title in REQUIRED_CHAPTERS:
         if title not in present:
             print(f"MISSING {path}: {title}")

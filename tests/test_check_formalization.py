@@ -209,6 +209,107 @@ def test_partial_term_does_not_count_as_a_reference(tmp_path):
     assert "起终点" in result.stdout
 
 
+def test_every_symbol_is_referenced_in_chapter_three(tmp_path):
+    document = VALID_DOCUMENT.replace("给定通行网络 $G$", "给定通行网络", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "SYMBOL" in result.stdout
+    assert result.stdout.rstrip().endswith(": G")
+    assert "TERM " not in result.stdout
+
+
+def test_symbol_reference_in_another_chapter_does_not_count(tmp_path):
+    document = VALID_DOCUMENT.replace("给定通行网络 $G$", "给定通行网络", 1)
+    document = document.replace("只定义问题。", "只定义问题，使用 $G$。", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "SYMBOL" in result.stdout
+    assert result.stdout.rstrip().endswith(": G")
+
+
+def test_each_comma_separated_symbol_is_required(tmp_path):
+    document = VALID_DOCUMENT.replace(
+        "| 路径 | $P$ | 顶点序列 |",
+        "| 路径 | $s,t$ | 起终点 |",
+        1,
+    )
+    document = document.replace("求路径 $P$", "求路径并保留 $s$", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert result.stdout.count("SYMBOL") == 1
+    assert result.stdout.rstrip().endswith(": t")
+
+
+def test_symbol_substring_inside_an_identifier_does_not_count(tmp_path):
+    document = VALID_DOCUMENT.replace("求路径 $P$", "求路径 NP", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "SYMBOL" in result.stdout
+    assert result.stdout.rstrip().endswith(": P")
+
+
+def test_glossary_requires_a_symbol(tmp_path):
+    document = VALID_DOCUMENT.replace(
+        "| 路径 | $P$ | 顶点序列 |",
+        "| 路径 |  | 顶点序列 |",
+        1,
+    )
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "GLOSSARY_SYMBOL" in result.stdout
+
+
+def test_all_overlong_lines_are_reported(tmp_path):
+    document = VALID_DOCUMENT.replace("背景。", "背景。" + " " * 300, 1)
+    document = document.replace("只定义问题。", "只定义问题。" + " " * 300, 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    diagnostics = [line for line in result.stdout.splitlines() if "LINE_LENGTH" in line]
+    assert len(diagnostics) == 2
+    expected_lines = [
+        number
+        for number, line in enumerate(document.splitlines(), 1)
+        if len(line.encode("utf-8")) > 256
+    ]
+    for number in expected_lines:
+        assert f"line {number}:" in result.stdout
+
+
+@pytest.mark.parametrize(("suffix", "expected"), [("a", 0), ("ab", 1)])
+def test_line_length_boundary_uses_utf8_bytes(suffix, expected, tmp_path):
+    document = VALID_DOCUMENT.replace("背景。", "甲" * 85 + suffix, 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == expected
+    assert ("LINE_LENGTH" in result.stdout) == (expected == 1)
+
+
+def test_symbol_matching_ignores_whitespace_inside_math(tmp_path):
+    document = VALID_DOCUMENT.replace(
+        "| 通行网络 | $G$ | 带权图 |",
+        "| 通行网络 | $x_{i,j}$ | 带权图 |",
+        1,
+    )
+    document = document.replace("给定通行网络 $G$", "给定通行网络 $x_{i, j}$", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_only_lf_and_crlf_delimit_source_lines(tmp_path):
+    document = VALID_DOCUMENT.replace("背景。", "甲" * 85 + "\u2028" + "乙" * 85, 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert result.stdout.count("LINE_LENGTH") == 1
+    assert "513 bytes > 256" in result.stdout
+
+
+def test_crlf_is_not_counted_toward_line_length(tmp_path):
+    document = VALID_DOCUMENT.replace("背景。", "甲" * 85 + "a", 1)
+    path = tmp_path / "formalization.md"
+    path.write_bytes(document.replace("\n", "\r\n").encode("utf-8"))
+    result = run_cli(path)
+    assert result.returncode == 0, result.stdout
+
+
 def test_cli_checks_multiple_documents_and_combines_status(tmp_path):
     valid = tmp_path / "valid.md"
     valid.write_text(VALID_DOCUMENT, encoding="utf-8")

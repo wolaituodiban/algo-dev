@@ -176,6 +176,23 @@ def test_seven_chapters_pass(tmp_path, capsys):
     assert output.startswith("OK ")
 
 
+def test_all_overlong_lines_are_reported(tmp_path, capsys):
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES)
+    document = document.replace("朴素主流程。", "朴素主流程。" + " " * 300, 1)
+    document = document.replace("工程困难。", "工程困难。" + " " * 300, 1)
+    status, output = run_check(document, tmp_path, capsys)
+    assert status == 1
+    diagnostics = [line for line in output.splitlines() if "LINE_LENGTH" in line]
+    assert len(diagnostics) == 2
+    expected_lines = [
+        number
+        for number, line in enumerate(document.splitlines(), 1)
+        if len(line.encode("utf-8")) > 256
+    ]
+    for number in expected_lines:
+        assert f"line {number}:" in output
+
+
 def test_extra_content_before_first_chapter_fails(tmp_path, capsys):
     document = proposal(
         SOLVER_TITLE,

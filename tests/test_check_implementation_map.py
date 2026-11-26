@@ -234,6 +234,35 @@ def test_cli_resolves_paths_relative_to_map_and_includes_nested_sections(files):
     assert result.stderr == ""
 
 
+def test_cli_reports_all_overlong_lines_in_mapping_and_proposal(files):
+    map_row = "| 输入 | 输入值 | `x` |"
+    proposal_row = "| 输入值 | x | | | 给定 |"
+    replace(files["map"], map_row, map_row + " " * 300)
+    replace(files["proposal"], proposal_row, proposal_row + " " * 300)
+    result = run_map(files)
+    assert result.returncode == 1
+    diagnostics = [line for line in result.stdout.splitlines() if "LINE_LENGTH" in line]
+    assert len(diagnostics) == 2
+    assert any("映射.md" in line for line in diagnostics)
+    assert any("方案.md" in line for line in diagnostics)
+    for role in ("map", "proposal"):
+        lines = files[role].read_text(encoding="utf-8").splitlines()
+        expected = [number for number, line in enumerate(lines, 1) if len(line.encode("utf-8")) > 256]
+        assert len(expected) == 1
+        assert f"line {expected[0]}:" in result.stdout
+
+
+def test_cli_preserves_line_diagnostics_when_proposal_structure_is_invalid(files):
+    replace(files["proposal"], "## 5. 工程化逻辑", "## 4. 工程化逻辑")
+    for row in ("| 输入值 | x | | | 给定 |", "| 长度 | length | | | 计算结果 |"):
+        replace(files["proposal"], row, row + " " * 300)
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "应有一个第五章" in result.stdout
+    diagnostics = [line for line in result.stdout.splitlines() if "LINE_LENGTH" in line]
+    assert len(diagnostics) == 2
+
+
 def test_cli_checks_each_touchstone_under_its_own_algorithm(files):
     replace(files["map"], "| 金3 |", "| 金1 |")
     result = run_map(files)

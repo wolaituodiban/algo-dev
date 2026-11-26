@@ -12,14 +12,14 @@ import tokenize
 
 if __package__:
     from .check_proposal import (
-        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, relative_path, split_sections,
-        table_cells,
+        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, document_line_length_errors,
+        relative_path, split_sections, table_cells,
     )
     from .implementation_inventory import Source, Sources, python_inventory
 else:
     from check_proposal import (
-        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, relative_path, split_sections,
-        table_cells,
+        FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, document_line_length_errors,
+        relative_path, split_sections, table_cells,
     )
     from implementation_inventory import Source, Sources, python_inventory
 
@@ -126,6 +126,12 @@ def proposal_variables(lines: list[str], algorithm: str, direction: str, problem
     return names
 
 
+class ProposalStructureError(ValueError):
+    def __init__(self, message: str, problems: list[str]):
+        super().__init__(message)
+        self.problems = problems
+
+
 @dataclass
 class AlgorithmSpec:
     variables: list[tuple[str, str]]
@@ -195,16 +201,17 @@ def read_touchstones(
 
 def read_proposal(path: Path) -> tuple[dict[str, AlgorithmSpec], list[str]]:
     text = path.read_text(encoding="utf-8-sig")
+    problems = document_line_length_errors(path, text)
     sections = chapters(split_sections(text))
     indices = [i for i, section in enumerate(sections) if re.match(r"5\.(?!\d)|5[ \t。．:：]", section.title)]
     if len(indices) != 1:
-        raise ValueError(f"方案 {path} 应有一个第五章，找到 {len(indices)} 个")
+        message = f"方案 {path} 应有一个第五章，找到 {len(indices)} 个"
+        raise ProposalStructureError(message, problems)
     index = indices[0]
     lines = text.splitlines()
     end = sections[index + 1].line if index + 1 < len(sections) else len(lines) + 1
     subsections = list(descendants(sections[index]))
     algorithms = {}
-    problems: list[str] = []
     for section, body in section_bodies(lines, subsections, end):
         number = re.match(rf"5\.({ALGORITHM_NUMBER})(?=\s|$)", section.title)
         if number is None:
@@ -449,9 +456,10 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
 
 
 def read_map(path: Path) -> tuple[Path | None, list[Binding], list[str]]:
-    raw = path.read_text(encoding="utf-8-sig").splitlines()
+    text = path.read_text(encoding="utf-8-sig")
+    raw = text.splitlines()
     lines = outside_fences(raw)
-    problems = []
+    problems = document_line_length_errors(path, text)
     for i, line in enumerate(raw):
         if line.strip() and (not lines[i] or line.expandtabs(4).startswith("    ")):
             problems.append(unexpected_content(path, i + 1, line))
@@ -883,6 +891,9 @@ def check_map(path: Path) -> list[str]:
     if proposal is not None:
         try:
             expected, proposal_errors = read_proposal(proposal)
+        except ProposalStructureError as error:
+            errors.extend(error.problems)
+            errors.append(f"{proposal}：{error}")
         except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"{proposal}：{error}")
         else:
