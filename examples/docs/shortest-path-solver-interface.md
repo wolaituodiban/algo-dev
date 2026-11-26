@@ -3,7 +3,7 @@
 ## 1. 接口
 
 ```text
-shortest-path solve --graph <图文件> --output <候选文件> [--progress]
+python examples/interface_cli_example.py solve --graph <图文件> --output <候选文件> [--progress]
 ```
 
 |参数|必填|含义|
@@ -29,7 +29,7 @@ shortest-path solve --graph <图文件> --output <候选文件> [--progress]
 ## 4. 最小输入输出示例
 
 ```text
-shortest-path solve --graph graph.json --output path.json
+python examples/interface_cli_example.py solve --graph graph.json --output path.json
 ```
 
 `graph.json`
@@ -45,6 +45,8 @@ shortest-path solve --graph graph.json --output path.json
 ```
 
 ## 5. 标准流与退出码
+
+《求解器方案》：sssp-workfront-sweep-proposal.md
 
 |来源|事件|流|格式|内容|频率|
 |---|---|---|---|---|---|

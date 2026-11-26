@@ -3,7 +3,7 @@
 ## 1. 接口
 
 ```text
-shortest-path verify --graph <图文件> --candidate <候选文件> --output <验证结果文件>
+python examples/interface_cli_example.py verify --graph <图文件> --candidate <候选文件> --output <验证结果文件>
 ```
 
 |参数|必填|含义|
@@ -33,7 +33,7 @@ shortest-path verify --graph <图文件> --candidate <候选文件> --output <�
 沿用[求解器最小示例](shortest-path-solver-interface.md#4-最小输入输出示例)的 `graph.json` 和 `path.json`。
 
 ```text
-shortest-path verify --graph graph.json --candidate path.json --output verdict.json
+python examples/interface_cli_example.py verify --graph graph.json --candidate path.json --output verdict.json
 ```
 
 `verdict.json`
@@ -43,6 +43,8 @@ shortest-path verify --graph graph.json --candidate path.json --output verdict.j
 ```
 
 ## 5. 标准流与退出码
+
+《验证器方案》：shortest-path-verifier-proposal.md
 
 |来源|事件|流|格式|内容|频率|
 |---|---|---|---|---|---|
