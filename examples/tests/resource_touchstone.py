@@ -22,6 +22,49 @@ from pathlib import Path
 
 MIB = 1 << 20
 ALLOCATION_ERROR_EXIT_CODE = 3
+_CUDA_TRANSFER = "Tensor.to(cuda)"
+
+
+def cuda_input_fields(argument, *fields):
+    """Declare CPU tensor fields of one dataclass input to upload in the capped child."""
+    if (type(argument) not in (int, str) or isinstance(argument, int) and argument < 0
+            or not fields or not all(isinstance(name, str) and name.isidentifier() for name in fields)
+            or len(set(fields)) != len(fields)):
+        raise ValueError("specify a positional index or keyword and distinct tensor fields")
+
+    def decorate(factory):
+        if hasattr(factory, "_cuda_input_fields"):
+            raise ValueError("input transfer already declared")
+        factory._cuda_input_fields = argument, fields
+        return factory
+
+    return decorate
+
+
+def prepare_cuda_inputs(factory, values, *, _ledger=None):
+    """Upload only the declared fields, keeping all other inputs as supplied by the factory."""
+    spec = getattr(factory, "_cuda_input_fields", None)
+    if spec is None:
+        return values
+    import torch
+
+    argument, fields = spec
+    source = values[argument]
+    moved = {}
+    for name in fields:
+        tensor = getattr(source, name)
+        if type(tensor) is not torch.Tensor or tensor.device.type != "cpu":
+            raise TypeError(f"expected a CPU tensor for input {argument!r}.{name}")
+        try:
+            moved[name] = tensor.to("cuda:0")
+        except torch.OutOfMemoryError as error:
+            if _ledger is not None:
+                _ledger["_transfer_oom"] = error
+            raise
+    target = replace(source, **moved)
+    if isinstance(values, tuple):
+        return (*values[:argument], target, *values[argument + 1:])
+    return {**values, argument: target}
 
 @dataclass(frozen=True)
 class ExceptionEvidence:
@@ -35,10 +78,11 @@ class ExceptionEvidence:
 class ErrorEvidence:
     """Child exception and exact stage, with outermost cause first in chain."""
 
-    exception_type: str
+    exception_type: str | None
     stage: str
     code: int | None = None
     chain: tuple[ExceptionEvidence, ...] = ()
+    native_diagnostic: str | None = None
 
 
 @dataclass(frozen=True)
@@ -160,7 +204,10 @@ class ResourceTouchstone:
             self._fail_trial("child timed out", cap, result)
         if type(result.exit_code) is not int or result.exit_code < 0:
             self._fail_trial("child has no normal process exit", cap, result)
-        if type(result.entry_calls) is not int or result.entry_calls != 1:
+        transfer_oom = (percent == 95 and getattr(factory, "_cuda_input_fields", None) is not None
+                        and result.entry_calls == 0 and result.status == "allocation_error"
+                        and result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_TRANSFER))
+        if type(result.entry_calls) is not int or (result.entry_calls != 1 and not transfer_oom):
             self._fail_trial("child must report exactly one entry dispatch", cap, result)
         return result, cap
 
@@ -176,6 +223,12 @@ class ResourceTouchstone:
 
 
 def _matches_error(rule, error):
+    if rule == _WARP_OOM:
+        return type(error.code) is int and error.code == 2 and bool(_WARP_OOM_LINE.fullmatch(error.native_diagnostic or ""))
+    if rule == "本次设备分配失败并返回 CUDA 错误 2":
+        return error.stage in {"Warp分配", "cuMemAllocAsync", "cuMemAllocFromPoolAsync", "cuMemAlloc_v2"} and (
+            type(error.code) is int and error.code == 2
+        )
     if rule == "CUDA错误2":
         return error.code == 2 and type(error.code) is int
     name, _, detail = rule.replace("(", "（").replace(")", "）").partition("（")
@@ -257,7 +310,34 @@ def _pool_allocate(size):
 
 
 _scan_sample = ContextVar("warp_scan_return_sample", default=None)
-_WARP_SCAN_OOM = re.compile(r"Warp CUDA error 2: out of memory \(in function wp_alloc_device_async, [^()\r\n]+:\d+\)")
+_WARP_OOM = "Warp CUDA error 2: out of memory"
+_WARP_OOM_LINE = re.compile(re.escape(_WARP_OOM) + r"(?: \(in function ([\w:]+), [^()\r\n]+:\d+\))?")
+_WARP_SCAN_OOM = re.compile(re.escape(_WARP_OOM) + r" \(in function wp_alloc_device_async, [^()\r\n]+:\d+\)")
+
+
+def _native_warp_allocation(error):
+    """Verify the actual allocator's null-pointer failure, including an explicitly chained wrapper."""
+    context = sys.modules.get("warp._src.context")
+    allocator = getattr(context, "CudaMempoolAllocator", None)
+    if allocator is None or type(error) is not RuntimeError:
+        return None
+    cause = error if error.__cause__ is None else error.__cause__
+    if type(cause) is not RuntimeError or cause.__context__ is not None or cause.__cause__ is not None:
+        return None
+    frame = cause.__traceback__
+    while frame and frame.tb_next:
+        frame = frame.tb_next
+    if frame is None or frame.tb_frame.f_code is not allocator.allocate.__code__:
+        return None
+    local = frame.tb_frame.f_locals
+    if local.get("ptr", True):
+        return None
+    if str(cause) != f"Failed to allocate {local['size_in_bytes']} bytes on device '{local['self'].device}'":
+        return None
+    native = context.runtime.get_error_string().strip()
+    if _WARP_SCAN_OOM.fullmatch(native) and (cause is error or native in str(error)):
+        return native
+    return None
 
 
 @contextmanager
@@ -343,10 +423,21 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
         try:
             output = invoke(*args, **kwargs)  # Keep returned allocations live through the final observation.
         except Exception as error:
-            if ledger.pop("_warp_scan_exception", None) is error:
+            scan_failed = ledger.pop("_warp_scan_exception", None) is error
+            native = None if scan_failed else _native_warp_allocation(error)
+            message = str(error).strip()
+            runtime = getattr(sys.modules.get("warp._src.context"), "runtime", None)
+            reported = (type(error) is RuntimeError and error.__cause__ is None and error.__context__ is None
+                        and _WARP_OOM_LINE.fullmatch(message) and runtime and runtime.get_error_string().strip() == message)
+            if scan_failed or native is not None or reported:
                 driver.call("cuCtxSetCurrent", context)
                 driver.call("cuCtxSynchronize")
-                ledger["warp_scan_oom"] = str(error).strip()
+                if scan_failed:
+                    ledger["warp_scan_oom"] = str(error).strip()
+                elif native is not None:
+                    ledger["warp_allocator_oom"] = native
+                else:
+                    ledger["warp_reported_oom"] = message
                 ledger["_target_allocation_error"] = error
             elif torch is not None and isinstance(error, torch.OutOfMemoryError):
                 ledger["_target_allocation_error"] = error
@@ -431,7 +522,18 @@ def _worker(request):
         observer = _resolve(request["observer"])
         with _watch_warp_scans(observer is _observe_device and request["factory"] is not None, ledger):
             entry = _resolve(request["entry"])
-            values = _resolve(request["factory"])() if request["factory"] else tuple(request["args"])
+            factory = _resolve(request["factory"]) if request["factory"] else None
+            values = factory() if factory else tuple(request["args"])
+            if getattr(factory, "_cuda_input_fields", None) is not None:
+                import torch
+
+                if "warp" in sys.modules:
+                    import warp
+
+                    warp.init()
+                    warp.synchronize_device("cuda:0")
+                torch.cuda.init()
+                values = prepare_cuda_inputs(factory, values, _ledger=ledger)
             if isinstance(values, dict):
                 args, kwargs = (), values
             elif isinstance(values, tuple):
@@ -441,14 +543,19 @@ def _worker(request):
             peak = observer(invoke, args, kwargs, request["cap_mib"] * MIB, ledger)
         result = ResourceResult(exit_code=0, status="success", entry_calls=entry_calls, peak_bytes=peak)
     except Exception as error:
-        allocation = ledger.pop("_target_allocation_error", None) is error
+        transfer_oom = ledger.pop("_transfer_oom", None) is error
+        allocation = ledger.pop("_target_allocation_error", None) is error or transfer_oom
         code = ALLOCATION_ERROR_EXIT_CODE if allocation else 2
         evidence = ErrorEvidence(
             exception_type=_qualified_error(error), stage=getattr(error, "stage", ledger.get("allocation_stage", "observer")),
             code=getattr(error, "code", None), chain=_error_chain(error),
         )
-        if allocation and "warp_scan_oom" in ledger:
-            evidence = ErrorEvidence(_qualified_error(error), "Warp分配", 2)
+        if allocation and ("warp_scan_oom" in ledger or "warp_allocator_oom" in ledger):
+            evidence = ErrorEvidence(_qualified_error(error), "Warp分配", 2, _error_chain(error))
+        elif allocation and "warp_reported_oom" in ledger:
+            evidence = ErrorEvidence(_qualified_error(error), "Warp CUDA", 2)
+        if transfer_oom:
+            evidence = ErrorEvidence(_qualified_error(error), _CUDA_TRANSFER, chain=_error_chain(error))
         result = ResourceResult(
             exit_code=code, status="allocation_error" if allocation else "operation_error",
             entry_calls=entry_calls, error=evidence, raw_stderr=str(error),
@@ -558,16 +665,29 @@ class _CudaSession:
                     error["chain"] = tuple(ExceptionEvidence(**cause) for cause in error["chain"])
                 result_fields["error"] = ErrorEvidence(**error) if error is not None else None
                 result = ResourceResult(**result_fields)
-                diagnostic = ledger.get("warp_scan_oom")
+                reported = ledger.get("warp_reported_oom")
+                diagnostic = ledger.get("warp_scan_oom") or ledger.get("warp_allocator_oom") or reported
                 if child.stderr.strip() or diagnostic is not None:
+                    line = child.stderr.strip()
+                    warp_oom = _WARP_OOM_LINE.fullmatch(line)
                     confirmed = (
-                        isinstance(diagnostic, str) and _WARP_SCAN_OOM.fullmatch(diagnostic)
+                        warp_oom and diagnostic == line and (reported is not None or _WARP_SCAN_OOM.fullmatch(line))
                         and result.exit_code == ALLOCATION_ERROR_EXIT_CODE and result.status == "allocation_error"
-                        and result.entry_calls == 1 and result.error == ErrorEvidence("builtins.RuntimeError", "Warp分配", 2)
-                        and diagnostic == result.raw_stderr.strip() == child.stderr.strip()
+                        and result.entry_calls == 1 and result.error is not None
+                        and (result.error.exception_type, result.error.stage, result.error.code)
+                        == ("builtins.RuntimeError", "Warp CUDA" if reported is not None else "Warp分配", 2)
+                        and ("warp_allocator_oom" in ledger or diagnostic == result.raw_stderr.strip())
                     )
                     details = "\n".join(filter(None, (result.raw_stderr, child.stderr)))
                     if confirmed:
+                        result = replace(result, error=replace(result.error, native_diagnostic=line), raw_stderr=details)
+                    elif (warp_oom and diagnostic is None and result.exit_code == 0
+                          and result.status == "success" and result.error is None):
+                        evidence = ErrorEvidence(None, warp_oom.group(1) or "Warp CUDA", 2, native_diagnostic=line)
+                        result = replace(result, status="allocation_error", error=evidence, raw_stderr=details)
+                    elif (warp_oom and diagnostic is None and result.exit_code == ALLOCATION_ERROR_EXIT_CODE
+                          and result.status == "allocation_error" and result.error is not None
+                          and result.error.exception_type == "torch.OutOfMemoryError"):
                         result = replace(result, raw_stderr=details)
                     else:
                         result = replace(result, status="operation_error",

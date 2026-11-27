@@ -2,7 +2,7 @@
 
 import json
 import sys
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -144,6 +144,79 @@ def test_budget_and_compute_do_not_open_cuda():
         resource.assert_minimum_budget()
         resource.assert_maximum_budget()
         resource.assert_compute()
+
+
+@pytest.mark.parametrize("failure, accepted", [
+    ("transfer", True), ("factory", False), ("runtime", False), ("copy_other_error", False), ("success", False),
+])
+def test_capped_worker_reports_only_the_designated_input_transfer(monkeypatch, capsys, failure, accepted):
+    class OutOfMemoryError(RuntimeError):
+        pass
+
+    OutOfMemoryError.__module__ = "torch"
+    OutOfMemoryError.__qualname__ = "OutOfMemoryError"
+
+    class Tensor:
+        device = SimpleNamespace(type="cpu")
+
+        def to(self, device):
+            assert device == "cuda:0"
+            if failure == "transfer":
+                raise OutOfMemoryError()
+            if failure == "copy_other_error":
+                raise RuntimeError("copy failed")
+            return "uploaded"
+
+    @dataclass
+    class Fields:
+        data: Tensor
+        untouched: Tensor
+
+    inputs = Fields(Tensor(), Tensor())
+
+    @helper.cuda_input_fields("arg", "data")
+    def factory():
+        if failure == "factory":
+            raise OutOfMemoryError()
+        return {"arg": inputs}
+
+    def init():
+        if failure == "runtime":
+            raise OutOfMemoryError()
+
+    def entry(arg):
+        assert arg.data == "uploaded" and arg.untouched is inputs.untouched
+
+    monkeypatch.delitem(sys.modules, "warp", raising=False)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(Tensor=Tensor, OutOfMemoryError=OutOfMemoryError,
+                                                              cuda=SimpleNamespace(init=init)))
+    observer = lambda invoke, args, kw, cap, ledger: invoke(*args, **kw) or 123
+    monkeypatch.setattr(helper, "_resolve", {"o": observer, "f": factory, "e": entry}.__getitem__)
+    code = helper._worker(dict(search_path=[], observer="o", entry="e", factory="f", cap_mib=100))
+    record = json.loads(capsys.readouterr().out.removeprefix(helper._PREFIX))["result"]
+    assert (code == 3) == accepted
+    assert record["entry_calls"] == int(failure == "success")
+    assert code == (0 if failure == "success" else 3 if accepted else 2)
+    if accepted:
+        assert record["error"]["stage"] == "Tensor.to(cuda)"
+
+
+def test_only_lower_accepts_whitelisted_transfer_oom_before_dispatch():
+    @helper.cuda_input_fields(0, "data")
+    def factory():
+        return (20 * MIB,)
+
+    evidence = ErrorEvidence("torch.OutOfMemoryError", "Tensor.to(cuda)")
+    result = replace(FAILURE, entry_calls=0, error=evidence)
+    resource = case(maximum=(factory, 20 * MIB, ("torch.OutOfMemoryError",)))
+    with patch.object(helper, "_CudaSession", return_value=Device(result)):
+        resource.assert_lower()
+        with pytest.raises(AssertionError, match="one entry dispatch"):
+            resource.assert_upper()
+        with pytest.raises(AssertionError, match="did not match"):
+            case(maximum=(factory, 20 * MIB, ("CUDA错误2",))).assert_lower()
+        with pytest.raises(AssertionError, match="one entry dispatch"):
+            case(maximum=(target_input, 20 * MIB + 1, ("torch.OutOfMemoryError",))).assert_lower()
 
 
 @pytest.mark.parametrize("bad", [None, (0, True, 1), (0, 2.0, 1), (0, 2, 2), [0, 2, 1]])
@@ -325,6 +398,41 @@ def test_failed_scan_propagates_without_sampling(monkeypatch):
 WARP_OOM = "Warp CUDA error 2: out of memory (in function wp_alloc_device_async, /native/warp.cu:814)"
 
 
+@pytest.mark.parametrize("wrapped, native, accepted", [
+    (False, WARP_OOM, True), (True, WARP_OOM, True),
+    (False, WARP_OOM.replace("wp_alloc_device_async", "get_context_info"), False),
+    (True, WARP_OOM.replace("error 2:", "error 700:"), False),
+])
+def test_requires_warp_allocator_null_return_and_its_cuda_diagnostic(monkeypatch, wrapped, native, accepted):
+    class Allocator:
+        device = "cuda:0"
+
+        def allocate(self, size_in_bytes):
+            ptr = None
+            if not ptr:
+                raise RuntimeError(f"Failed to allocate {size_in_bytes} bytes on device '{self.device}'")
+
+    context = SimpleNamespace(CudaMempoolAllocator=Allocator, runtime=SimpleNamespace(get_error_string=lambda: native))
+    monkeypatch.setitem(sys.modules, "warp._src.context", context)
+    try:
+        try:
+            Allocator().allocate(4)
+        except RuntimeError as cause:
+            if wrapped:
+                raise RuntimeError(f"resource allocation failed: {native}") from cause
+            raise
+    except RuntimeError as error:
+        assert helper._native_warp_allocation(error) == (native if accepted else None)
+    assert helper._native_warp_allocation(RuntimeError("Failed to allocate 4 bytes on device 'cuda:0'")) is None
+
+
+def test_proposal_device_allocation_rule_excludes_initialization():
+    rule = "本次设备分配失败并返回 CUDA 错误 2"
+    assert helper._matches_error(rule, ErrorEvidence("builtins.RuntimeError", "Warp分配", 2))
+    assert not helper._matches_error(rule, ErrorEvidence("builtins.RuntimeError", "get_context_info", 2))
+    assert not helper._matches_error(rule, ErrorEvidence("builtins.RuntimeError", "Warp分配", 700))
+
+
 @pytest.mark.parametrize("message, in_scan, sync_fails, accepted", [
     (WARP_OOM, True, False, True),
     (WARP_OOM, False, False, False),
@@ -392,7 +500,89 @@ def test_parent_corroborates_native_warp_diagnostic(monkeypatch, stderr, marker,
     monkeypatch.setattr(session, "record", lambda **kw: None)
     result, _ = session._dispatch(execute, (), 167, phase="touchstone")
     assert result.status == ("allocation_error" if accepted else "operation_error")
-    assert result.entry_calls == 1 and result.error == error
+    assert result.entry_calls == 1
+    assert result.error == (replace(error, native_diagnostic=stderr) if accepted else error)
+
+
+WARP_INIT_OOM = "Warp CUDA error 2: out of memory (in function get_context_info, /native/warp.cu:382)"
+
+
+@pytest.mark.parametrize("stderr, recognized", [
+    ("Warp CUDA error 2: out of memory", True), (WARP_INIT_OOM, True), (WARP_OOM, True),
+    (WARP_INIT_OOM.replace("error 2:", "error 700:"), False),
+    ("out of memory", False), ("unrelated: " + WARP_INIT_OOM, False),
+    (WARP_INIT_OOM + "\nCUDA error 700: illegal address", False),
+])
+def test_native_stderr_oom_on_success_fails_both_limits(monkeypatch, stderr, recognized):
+    original = ResourceResult(0, "success", 1, peak_bytes=2 * MIB)
+    frame = helper._PREFIX + json.dumps({"result": asdict(original), "ledger": {}})
+    child = SimpleNamespace(stdout=frame, stderr=stderr, returncode=0)
+    monkeypatch.setattr(helper.subprocess, "run", lambda *a, **kw: child)
+    session = helper._CudaSession()
+    session.environment = {}
+    monkeypatch.setattr(session, "record", lambda **kw: None)
+    result, _ = session._dispatch(execute, (), 114, phase="touchstone")
+    assert result.exit_code == 0 and result.peak_bytes == 2 * MIB and stderr in result.raw_stderr
+    assert result.status == ("allocation_error" if recognized else "operation_error")
+    if recognized:
+        assert helper._matches_error("Warp CUDA error 2: out of memory", result.error)
+        assert not helper._matches_error("torch.OutOfMemoryError", result.error)
+    with patch.object(helper, "_CudaSession", return_value=Device(result)):
+        for assertion in (case().assert_minimum, case().assert_upper, case().assert_lower):
+            with pytest.raises(AssertionError):
+                assertion()
+
+
+def test_native_warp_oom_rule_through_worker_parent_and_lower(monkeypatch, capsys):
+    rule = "Warp CUDA error 2: out of memory"
+
+    class Driver:
+        device = 0
+
+        def call(self, name, *args):
+            pass
+
+    def fail():
+        raise RuntimeError(WARP_INIT_OOM)
+
+    native = SimpleNamespace(runtime=SimpleNamespace(get_error_string=lambda: WARP_INIT_OOM))
+    monkeypatch.setitem(sys.modules, "warp._src.context", native)
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=SimpleNamespace(array_scan=lambda: None)))
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setattr(helper, "_Driver", Driver)
+    monkeypatch.setattr(helper, "_resolve", {"o": helper._observe_device, "f": lambda: (), "e": fail}.__getitem__)
+    rc = helper._worker(dict(search_path=[], observer="o", entry="e", factory="f", cap_mib=1))
+    frame = capsys.readouterr().out
+    assert rc == 3
+    child = SimpleNamespace(stdout=frame, stderr=WARP_INIT_OOM, returncode=rc)
+    monkeypatch.setattr(helper.subprocess, "run", lambda *a, **kw: child)
+    session = helper._CudaSession()
+    session.environment = {}
+    monkeypatch.setattr(session, "record", lambda **kw: None)
+    resource = case(maximum=(target_input, 20 * MIB + 1, (rule,)))
+    for stderr in (WARP_INIT_OOM, "", WARP_OOM, WARP_INIT_OOM + "\nillegal access"):
+        child.stderr = stderr
+        result, _ = session._dispatch(execute, (), 167, phase="touchstone")
+        with patch.object(helper, "_CudaSession", return_value=Device(result)):
+            if stderr == WARP_INIT_OOM:
+                resource.assert_lower()
+            else:
+                with pytest.raises(AssertionError):
+                    resource.assert_lower()
+
+
+def test_whitelisted_warp_stderr_preserves_primary_torch_allocation_error(monkeypatch):
+    error = ErrorEvidence("torch.OutOfMemoryError", "torch.cuda")
+    original = replace(FAILURE, error=error)
+    frame = helper._PREFIX + json.dumps({"result": asdict(original), "ledger": {}})
+    child = SimpleNamespace(stdout=frame, stderr=WARP_INIT_OOM, returncode=3)
+    monkeypatch.setattr(helper.subprocess, "run", lambda *a, **kw: child)
+    session = helper._CudaSession()
+    session.environment = {}
+    monkeypatch.setattr(session, "record", lambda **kw: None)
+    result, _ = session._dispatch(execute, (), 167, phase="touchstone")
+    assert result.status == "allocation_error" and result.error == error
+    assert not helper._matches_error("Warp CUDA error 2: out of memory", result.error)
 
 
 @pytest.mark.parametrize("frames, trailer, exit_code, valid", [
