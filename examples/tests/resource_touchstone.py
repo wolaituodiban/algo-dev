@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import wraps
 from importlib import import_module
 from pathlib import Path
@@ -252,10 +252,11 @@ def _pool_allocate(size):
 
 
 _scan_sample = ContextVar("warp_scan_return_sample", default=None)
+_WARP_SCAN_OOM = re.compile(r"Warp CUDA error 2: out of memory \(in function wp_alloc_device_async, [^()\r\n]+:\d+\)")
 
 
 @contextmanager
-def _watch_warp_scans(enabled):
+def _watch_warp_scans(enabled, ledger):
     """Install before loading the workload so imports of the public scan also see the hook."""
     if not enabled:
         yield
@@ -272,8 +273,14 @@ def _watch_warp_scans(enabled):
 
     @wraps(scan)
     def observed_scan(*args, **kwargs):
-        result = scan(*args, **kwargs)
         sample = _scan_sample.get()
+        try:
+            result = scan(*args, **kwargs)
+        except RuntimeError as error:
+            if (sample is not None and type(error) is RuntimeError and error.__cause__ is None
+                    and error.__context__ is None and _WARP_SCAN_OOM.fullmatch(str(error).strip())):
+                ledger["_warp_scan_exception"] = error
+            raise
         if sample is not None:
             sample()
         return result
@@ -283,6 +290,7 @@ def _watch_warp_scans(enabled):
         yield
     finally:
         utils.array_scan = scan
+        ledger.pop("_warp_scan_exception", None)
 
 
 def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
@@ -330,7 +338,12 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
         try:
             output = invoke(*args, **kwargs)  # Keep returned allocations live through the final observation.
         except Exception as error:
-            if torch is not None and isinstance(error, torch.OutOfMemoryError):
+            if ledger.pop("_warp_scan_exception", None) is error:
+                driver.call("cuCtxSetCurrent", context)
+                driver.call("cuCtxSynchronize")
+                ledger["warp_scan_oom"] = str(error).strip()
+                ledger["_target_allocation_error"] = error
+            elif torch is not None and isinstance(error, torch.OutOfMemoryError):
                 ledger["_target_allocation_error"] = error
                 ledger["allocation_stage"] = getattr(error, "stage", "torch.cuda")
             elif (getattr(error, "code", None) == 2 and getattr(error, "stage", "") in
@@ -411,7 +424,7 @@ def _worker(request):
 
     try:
         observer = _resolve(request["observer"])
-        with _watch_warp_scans(observer is _observe_device and request["factory"] is not None):
+        with _watch_warp_scans(observer is _observe_device and request["factory"] is not None, ledger):
             entry = _resolve(request["entry"])
             values = _resolve(request["factory"])() if request["factory"] else tuple(request["args"])
             if isinstance(values, dict):
@@ -429,6 +442,8 @@ def _worker(request):
             exception_type=_qualified_error(error), stage=getattr(error, "stage", ledger.get("allocation_stage", "observer")),
             code=getattr(error, "code", None), chain=_error_chain(error),
         )
+        if allocation and "warp_scan_oom" in ledger:
+            evidence = ErrorEvidence(_qualified_error(error), "Warp分配", 2)
         result = ResourceResult(
             exit_code=code, status="allocation_error" if allocation else "operation_error",
             entry_calls=entry_calls, error=evidence, raw_stderr=str(error),
@@ -525,7 +540,7 @@ class _CudaSession:
         rows = [line for line in child.stdout.splitlines() if line.strip()]
         ledger = {}
         frames = [line for line in rows if line.startswith(_PREFIX)]
-        if len(frames) == 1 and rows[-1] == frames[0] and not child.stderr.strip():
+        if len(frames) == 1 and rows[-1] == frames[0]:
             try:
                 payload = json.loads(frames[0][len(_PREFIX):])
                 result_fields, ledger = payload["result"], payload["ledger"]
@@ -537,8 +552,21 @@ class _CudaSession:
                 if error is not None:
                     error["chain"] = tuple(ExceptionEvidence(**cause) for cause in error["chain"])
                 result_fields["error"] = ErrorEvidence(**error) if error is not None else None
-                result_fields["raw_stderr"] = "\n".join(filter(None, (result_fields["raw_stderr"], child.stderr)))
                 result = ResourceResult(**result_fields)
+                diagnostic = ledger.get("warp_scan_oom")
+                if child.stderr.strip() or diagnostic is not None:
+                    confirmed = (
+                        isinstance(diagnostic, str) and _WARP_SCAN_OOM.fullmatch(diagnostic)
+                        and result.exit_code == ALLOCATION_ERROR_EXIT_CODE and result.status == "allocation_error"
+                        and result.entry_calls == 1 and result.error == ErrorEvidence("builtins.RuntimeError", "Warp分配", 2)
+                        and diagnostic == result.raw_stderr.strip() == child.stderr.strip()
+                    )
+                    details = "\n".join(filter(None, (result.raw_stderr, child.stderr)))
+                    if confirmed:
+                        result = replace(result, raw_stderr=details)
+                    else:
+                        result = replace(result, status="operation_error",
+                                         raw_stderr=f"unconfirmed child diagnostics:\n{details}")
             except (KeyError, ValueError, TypeError) as error:
                 result = ResourceResult(exit_code=child.returncode, status="operation_error", entry_calls=0,
                                         raw_stderr=f"invalid child evidence: {error}\n{child.stderr}")

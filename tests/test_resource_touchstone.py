@@ -244,7 +244,7 @@ def test_scan_samples_witness_only_simultaneous_reserves(monkeypatch, reserves, 
     utils = SimpleNamespace(array_scan=scan)
     monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=utils))
     ledger = {}
-    with helper._watch_warp_scans(True):
+    with helper._watch_warp_scans(True, ledger):
         imported_scan = utils.array_scan
 
         def workload():
@@ -273,7 +273,7 @@ def test_failed_scan_propagates_without_sampling(monkeypatch):
 
     utils = SimpleNamespace(array_scan=scan)
     monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=utils))
-    with pytest.raises(MemoryError) as raised, helper._watch_warp_scans(True):
+    with pytest.raises(MemoryError) as raised, helper._watch_warp_scans(True, {}):
         token = helper._scan_sample.set(lambda: pytest.fail("sampled a failed scan"))
         try:
             utils.array_scan()
@@ -281,6 +281,79 @@ def test_failed_scan_propagates_without_sampling(monkeypatch):
             helper._scan_sample.reset(token)
     assert raised.value is error
     assert utils.array_scan is scan
+
+
+WARP_OOM = "Warp CUDA error 2: out of memory (in function wp_alloc_device_async, /native/warp.cu:814)"
+
+
+@pytest.mark.parametrize("message, in_scan, sync_fails, accepted", [
+    (WARP_OOM, True, False, True),
+    (WARP_OOM, False, False, False),
+    (WARP_OOM.replace("error 2:", "error 700:"), True, False, False),
+    (WARP_OOM.replace("wp_alloc_device_async", "wp_cuda_launch_kernel"), True, False, False),
+    ("out of memory", True, False, False),
+    (WARP_OOM, True, True, False),
+])
+def test_worker_checks_native_scan_oom_at_source(monkeypatch, capsys, message, in_scan, sync_fails, accepted):
+    syncs = []
+
+    class Driver:
+        device = 0
+
+        def call(self, name, *args):
+            if name == "cuCtxSynchronize":
+                syncs.append(name)
+                if sync_fails:
+                    raise RuntimeError("cuCtxSynchronize returned CUDA error 700")
+
+    def fail():
+        raise RuntimeError(message)
+
+    utils = SimpleNamespace(array_scan=fail)
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=utils))
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setattr(helper, "_Driver", Driver)
+    resolvers = {"observe": helper._observe_device, "factory": lambda: (), "entry": lambda: utils.array_scan()
+                 if in_scan else fail()}
+    monkeypatch.setattr(helper, "_resolve", resolvers.__getitem__)
+    request = dict(search_path=[], entry="entry", observer="observe", factory="factory", cap_mib=167)
+    rc = helper._worker(request)
+    record = json.loads(capsys.readouterr().out.removeprefix(helper._PREFIX))
+    result, ledger = record["result"], record["ledger"]
+    assert result["entry_calls"] == 1
+    assert utils.array_scan is fail
+    if accepted:
+        assert rc == 3 and result["status"] == "allocation_error"
+        assert result["error"] == asdict(ErrorEvidence("builtins.RuntimeError", "Warp分配", 2)) | {"chain": []}
+        assert ledger["warp_scan_oom"] == message and len(syncs) == 1
+    else:
+        assert rc == 2 and result["status"] == "operation_error"
+        assert "warp_scan_oom" not in ledger
+        if sync_fails:
+            assert len(syncs) == 1 and "error 700" in result["raw_stderr"]
+            assert result["error"]["chain"]
+
+
+@pytest.mark.parametrize("stderr, marker, error, accepted", [
+    (WARP_OOM, WARP_OOM, ErrorEvidence("builtins.RuntimeError", "Warp分配", 2), True),
+    ("", WARP_OOM, ErrorEvidence("builtins.RuntimeError", "Warp分配", 2), False),
+    (WARP_OOM, None, ErrorEvidence("builtins.RuntimeError", "Warp分配", 2), False),
+    (WARP_OOM + "\nCUDA error 700", WARP_OOM, ErrorEvidence("builtins.RuntimeError", "Warp分配", 2), False),
+    (WARP_OOM, WARP_OOM, ErrorEvidence("builtins.RuntimeError", "observer", 2), False),
+    (WARP_OOM, WARP_OOM, ErrorEvidence("builtins.RuntimeError", "Warp分配", 700), False),
+])
+def test_parent_corroborates_native_warp_diagnostic(monkeypatch, stderr, marker, error, accepted):
+    original = replace(FAILURE, error=error, raw_stderr=WARP_OOM)
+    ledger = {"warp_scan_oom": marker} if marker else {}
+    frame = helper._PREFIX + json.dumps({"result": asdict(original), "ledger": ledger})
+    child = SimpleNamespace(stdout=frame + "\n", stderr=stderr, returncode=3)
+    monkeypatch.setattr(helper.subprocess, "run", lambda *a, **kw: child)
+    session = helper._CudaSession()
+    session.environment = {}
+    monkeypatch.setattr(session, "record", lambda **kw: None)
+    result, _ = session._dispatch(execute, (), 167, phase="touchstone")
+    assert result.status == ("allocation_error" if accepted else "operation_error")
+    assert result.entry_calls == 1 and result.error == error
 
 
 @pytest.mark.parametrize("frames, trailer, exit_code, valid", [
