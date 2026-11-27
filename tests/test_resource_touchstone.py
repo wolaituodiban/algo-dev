@@ -1,6 +1,9 @@
 """CPU tests of the fixed resource assertion workflow."""
 
-from dataclasses import replace
+import json
+import sys
+from dataclasses import asdict, replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from examples.tests import resource_touchstone as helper
@@ -209,3 +212,92 @@ def test_typed_error_has_to_match_stage_and_cuda_code():
     assert helper._matches_error(rule, error)
     assert not helper._matches_error(rule, replace(error, stage="setup"))
     assert not helper._matches_error(rule, replace(error, code=700))
+
+
+@pytest.mark.parametrize("reserves, exact", [
+    ([(2, 32), (2, 32)], True),
+    ([(2, 0), (0, 32)], False),
+    ([], False),
+])
+def test_scan_samples_witness_only_simultaneous_reserves(monkeypatch, reserves, exact):
+    current = [0, 0]
+    cuda = SimpleNamespace(init=lambda: None, synchronize=lambda: None, reset_peak_memory_stats=lambda: None,
+                           get_allocator_backend=lambda: "native", memory_reserved=lambda device=0: current[0] * MIB,
+                           max_memory_reserved=lambda: 2 * MIB)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, OutOfMemoryError=MemoryError))
+
+    class Driver:
+        device = 0
+
+        def call(self, name, *args):
+            if name == "cuMemPoolGetAttribute":
+                args[-1]._obj.value = (32 if args[1] == 6 else current[1]) * MIB
+            elif name == "cuMemGetInfo_v2":
+                args[0]._obj.value = 888 * MIB
+
+    monkeypatch.setattr(helper, "_Driver", Driver)
+
+    def scan(pair):
+        current[:] = pair
+        return pair
+
+    utils = SimpleNamespace(array_scan=scan)
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=utils))
+    ledger = {}
+    with helper._watch_warp_scans(True):
+        imported_scan = utils.array_scan
+
+        def workload():
+            for pair in reserves:
+                assert imported_scan(pair) is pair
+            current[:] = (2, 0)
+
+        if exact:
+            assert helper._observe_device(workload, (), {}, 1024 * MIB, ledger) == 34 * MIB
+            assert ledger["headroom_bytes"] == 134 * MIB
+            assert ledger["scan_peak_bytes"] == {"torch": 2 * MIB, "cuda_pool": 32 * MIB}
+        else:
+            with pytest.raises(RuntimeError, match="simultaneous reserve"):
+                helper._observe_device(workload, (), {}, 1024 * MIB, ledger)
+        assert ledger.get("scan_returns", 0) == len(reserves)
+        imported_scan((1, 1))
+        assert ledger.get("scan_returns", 0) == len(reserves)
+    assert utils.array_scan is scan
+
+
+def test_failed_scan_propagates_without_sampling(monkeypatch):
+    error = MemoryError("scan failed")
+
+    def scan():
+        raise error
+
+    utils = SimpleNamespace(array_scan=scan)
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=utils))
+    with pytest.raises(MemoryError) as raised, helper._watch_warp_scans(True):
+        token = helper._scan_sample.set(lambda: pytest.fail("sampled a failed scan"))
+        try:
+            utils.array_scan()
+        finally:
+            helper._scan_sample.reset(token)
+    assert raised.value is error
+    assert utils.array_scan is scan
+
+
+@pytest.mark.parametrize("frames, trailer, exit_code, valid", [
+    (1, "", 0, True), (2, "", 0, False), (1, "trailing output\n", 0, False), (1, "", 2, False),
+])
+def test_dispatch_preserves_warp_logs_and_requires_one_final_result(monkeypatch, frames, trailer, exit_code, valid):
+    record = ResourceResult(0, "success", 1, peak_bytes=34 * MIB)
+    frame = helper._PREFIX + json.dumps({"result": asdict(record), "ledger": {"scan_returns": 2}}) + "\n"
+    stdout = "Warp initialized\n" + frame * frames + trailer
+    child = SimpleNamespace(stdout=stdout, stderr="", returncode=exit_code)
+    monkeypatch.setattr(helper.subprocess, "run", lambda *a, **kw: child)
+    session = helper._CudaSession()
+    session.environment = {}
+    monkeypatch.setattr(session, "record", lambda **kw: None)
+    result, ledger = session._dispatch(execute, (), 168, phase="touchstone")
+    if valid:
+        assert result == record
+        assert ledger == {"scan_returns": 2, "worker_stdout": "Warp initialized"}
+    else:
+        assert result.status == "operation_error"

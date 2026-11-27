@@ -13,7 +13,10 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
+from functools import wraps
 from importlib import import_module
 from pathlib import Path
 
@@ -248,6 +251,40 @@ def _pool_allocate(size):
     driver.call("cuCtxSynchronize")
 
 
+_scan_sample = ContextVar("warp_scan_return_sample", default=None)
+
+
+@contextmanager
+def _watch_warp_scans(enabled):
+    """Install before loading the workload so imports of the public scan also see the hook."""
+    if not enabled:
+        yield
+        return
+    try:
+        from warp import utils
+    except ModuleNotFoundError as error:
+        if error.name != "warp":
+            raise
+        yield
+        return
+
+    scan = utils.array_scan
+
+    @wraps(scan)
+    def observed_scan(*args, **kwargs):
+        result = scan(*args, **kwargs)
+        sample = _scan_sample.get()
+        if sample is not None:
+            sample()
+        return result
+
+    utils.array_scan = observed_scan
+    try:
+        yield
+    finally:
+        utils.array_scan = scan
+
+
 def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
     """Measure the CUDA default pool and, when installed, PyTorch's native allocator on device zero."""
     try:
@@ -276,6 +313,20 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
         driver.call("cuMemPoolGetAttribute", pool, current, ctypes.byref(value))
         pool_start = value.value
         torch_start = cuda.memory_reserved() if cuda else 0
+        scan_peak = 0
+
+        def sample_scan_return():
+            nonlocal scan_peak
+            torch_bytes = cuda.memory_reserved(0) if cuda else 0
+            pool_bytes = ctypes.c_uint64()
+            driver.call("cuMemPoolGetAttribute", pool, current, ctypes.byref(pool_bytes))
+            combined = torch_bytes + pool_bytes.value
+            ledger["scan_returns"] = ledger.get("scan_returns", 0) + 1
+            if combined > scan_peak or "scan_peak_bytes" not in ledger:
+                scan_peak = combined
+                ledger["scan_peak_bytes"] = {"torch": torch_bytes, "cuda_pool": pool_bytes.value}
+
+        token = _scan_sample.set(sample_scan_return)
         try:
             output = invoke(*args, **kwargs)  # Keep returned allocations live through the final observation.
         except Exception as error:
@@ -288,6 +339,8 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
             elif isinstance(error, MemoryError) and getattr(error, "stage", None):
                 ledger["_target_allocation_error"] = error
             raise
+        finally:
+            _scan_sample.reset(token)
         driver.call("cuCtxSetCurrent", context)
         driver.call("cuCtxSynchronize")
         driver.call("cuMemPoolGetAttribute", pool, high, ctypes.byref(value))
@@ -297,7 +350,8 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
         torch_peak = cuda.max_memory_reserved() if cuda else 0
         end = torch_end + value.value
         peak = torch_peak + pool_peak
-        if pool_peak and torch_peak and max(pool_start + torch_start, end, pool_peak, torch_peak) != peak:
+        observed = max(pool_start + torch_start, end, pool_peak, torch_peak, scan_peak)
+        if observed != peak:
             raise RuntimeError("simultaneous reserve of CUDA pool and torch allocator cannot be established")
         free, total = ctypes.c_size_t(), ctypes.c_size_t()
         driver.call("cuMemGetInfo_v2", ctypes.byref(free), ctypes.byref(total))
@@ -356,16 +410,17 @@ def _worker(request):
         return entry(*args, **kwargs)
 
     try:
-        entry = _resolve(request["entry"])
         observer = _resolve(request["observer"])
-        values = _resolve(request["factory"])() if request["factory"] else tuple(request["args"])
-        if isinstance(values, dict):
-            args, kwargs = (), values
-        elif isinstance(values, tuple):
-            args, kwargs = values, {}
-        else:
-            raise TypeError("input factory must return a tuple or a dictionary")
-        peak = observer(invoke, args, kwargs, request["cap_mib"] * MIB, ledger)
+        with _watch_warp_scans(observer is _observe_device and request["factory"] is not None):
+            entry = _resolve(request["entry"])
+            values = _resolve(request["factory"])() if request["factory"] else tuple(request["args"])
+            if isinstance(values, dict):
+                args, kwargs = (), values
+            elif isinstance(values, tuple):
+                args, kwargs = values, {}
+            else:
+                raise TypeError("input factory must return a tuple or a dictionary")
+            peak = observer(invoke, args, kwargs, request["cap_mib"] * MIB, ledger)
         result = ResourceResult(exit_code=0, status="success", entry_calls=entry_calls, peak_bytes=peak)
     except Exception as error:
         allocation = ledger.pop("_target_allocation_error", None) is error
@@ -469,10 +524,13 @@ class _CudaSession:
             return result, {}
         rows = [line for line in child.stdout.splitlines() if line.strip()]
         ledger = {}
-        if len(rows) == 1 and rows[0].startswith(_PREFIX) and not child.stderr.strip():
+        frames = [line for line in rows if line.startswith(_PREFIX)]
+        if len(frames) == 1 and rows[-1] == frames[0] and not child.stderr.strip():
             try:
-                payload = json.loads(rows[0][len(_PREFIX):])
+                payload = json.loads(frames[0][len(_PREFIX):])
                 result_fields, ledger = payload["result"], payload["ledger"]
+                if len(rows) > 1:
+                    ledger["worker_stdout"] = "\n".join(rows[:-1])
                 if result_fields["exit_code"] != child.returncode:
                     raise ValueError("worker result disagrees with its real exit status")
                 error = result_fields.pop("error")
