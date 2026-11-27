@@ -69,8 +69,10 @@ class ResourceTouchstone:
         self._recount, self._counts = compute
         if not all(callable(fn) for fn in (entry, budget, self._minimum_input, self._maximum_input, self._recount)):
             raise TypeError("entry, budget, both input factories and the recount must be callable")
-        if any(type(size) is not int or size <= 0 for size in (self._minimum_bytes, self._maximum_bytes)):
-            raise ValueError("expected bytes must be positive integers")
+        if type(self._minimum_bytes) is not int or self._minimum_bytes < 0:
+            raise ValueError("minimum bytes must be a nonnegative integer")
+        if type(self._maximum_bytes) is not int or self._maximum_bytes <= 0:
+            raise ValueError("maximum bytes must be a positive integer")
         if not isinstance(self._errors, tuple) or not self._errors or not all(type(e) is str and e for e in self._errors):
             raise ValueError("maximum requires the proposal's nonempty tuple of allowed errors")
         if not self._valid_counts(self._counts):
@@ -146,8 +148,11 @@ class ResourceTouchstone:
             headroom = self._headroom(device)
             denominator = 100 * MIB
             cap = (100 * headroom + percent * reserve + denominator - 1) // denominator
-            if percent == 95 and cap * MIB >= reserve + headroom:
-                raise AssertionError(f"invalid rounded target limits ({cap} MiB lower)")
+            if percent == 95:
+                largest_strict_lower = (headroom + reserve - 1) // MIB
+                cap = min(cap, largest_strict_lower)
+                if cap < 1:
+                    raise AssertionError(f"no positive MiB lower limit below {headroom + reserve} bytes")
             result = device.run(self._entry, factory, cap)
         if not isinstance(result, ResourceResult):
             raise AssertionError("backend did not return a ResourceResult")

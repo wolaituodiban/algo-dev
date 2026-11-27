@@ -171,10 +171,49 @@ def test_invalid_headroom_does_not_launch_or_poison_cache(sample):
     assert len(device.samples) == 2
 
 
-def test_indistinguishable_lower_limit_fails_before_entry():
+def test_zero_minimum_requires_exact_zero_peak_under_headroom_alone():
+    resource = case(minimum=(lambda: (0,), 0))
+    device = Device(sample_bytes=MIB + 1)
+    with patch.object(helper, "_CudaSession", return_value=device):
+        resource.assert_minimum_budget()
+        resource.assert_minimum()
+        assert device.runs[-1][2] == 2
+        device.result = ResourceResult(0, "success", 1, peak_bytes=1)
+        with pytest.raises(AssertionError, match="expected measured peak 0"):
+            resource.assert_minimum()
+
+
+@pytest.mark.parametrize("bad", [-1, False, 0.0])
+def test_minimum_requires_nonnegative_integer_bytes(bad):
+    with pytest.raises(ValueError, match="minimum bytes"):
+        case(minimum=(minimum_input, bad))
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.0])
+def test_maximum_requires_positive_integer_bytes(bad):
+    with pytest.raises(ValueError, match="maximum bytes"):
+        case(maximum=(target_input, bad, ("CUDA错误2",)))
+
+
+@pytest.mark.parametrize("reserve, lower_above_headroom", [
+    (1, 0), (2 * MIB - 1, 1), (2 * MIB, 1), (2 * MIB + 1, 2),
+    (19 * MIB, 18), (20 * MIB, 19), (20 * MIB + 1, 20),
+    (40 * MIB, 38),
+])
+def test_lower_uses_strict_integer_mib_cap(reserve, lower_above_headroom):
+    resource = case(maximum=(lambda: (reserve,), reserve, ("CUDA错误2",)))
+    device = Device(result=FAILURE, sample_bytes=4 * MIB)
+    with patch.object(helper, "_CudaSession", return_value=device):
+        resource.assert_lower()
+    assert [cap for _, _, cap in device.runs] == [4 + lower_above_headroom]
+
+
+@pytest.mark.parametrize("reserve", [1, MIB])
+def test_lower_with_no_positive_representable_cap_fails_before_entry(reserve):
     device = Device(sample_bytes=0)
-    with patch.object(helper, "_CudaSession", return_value=device), pytest.raises(AssertionError, match="rounded"):
-        case(maximum=(minimum_input, 2 * MIB, ("CUDA错误2",))).assert_lower()
+    resource = case(maximum=(lambda: (reserve,), reserve, ("CUDA错误2",)))
+    with patch.object(helper, "_CudaSession", return_value=device), pytest.raises(AssertionError, match="no positive"):
+        resource.assert_lower()
     assert not device.runs
 
 
