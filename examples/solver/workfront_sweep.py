@@ -3,8 +3,21 @@ from dataclasses import dataclass
 
 from typeguard import typechecked
 
+from .relax_frontier import _csr_shape, _frontier_reserve
+
 
 CSRGraph = Sequence[int | float]
+
+
+class CSRWithFrontiers(tuple):
+    """Packed CSR values carrying known active-frontier widths for the budget."""
+
+    frontier_sizes: tuple[int, ...]
+
+    def __new__(cls, values: CSRGraph, frontier_sizes: tuple[int, ...]):
+        graph = super().__new__(cls, values)
+        graph.frontier_sizes = frontier_sizes
+        return graph
 
 
 @dataclass(frozen=True)
@@ -32,10 +45,17 @@ def workfront_sweep_budget(
     source: int,
     target: int,
 ) -> int:
-    """A0 WorkfrontSweep 的显存预算接口样例。
+    """按方案 §6.05 在主机计算 A0 的峰值预算。
 
-    输入：与 workfront_sweep 相同的 graph、source 和 target。
-    输出：以字节为单位的整数预算。
-    接口占位：返回 0，该值不是实际预算结果。
+    输入：与 workfront_sweep 相同的图、起点和终点。
+    输出：逐轮存活字段和最大的邻接槽占用所需总字节数。
+    主要逻辑：从 CSR 行偏移读取顶点数，并使用已知轮前沿宽度计算邻接槽。
     """
-    return 0
+    vertices, _ = _csr_shape(graph)
+    if not (0 <= source < vertices and 0 <= target < vertices):
+        raise ValueError("source and target must be CSR vertex indices")
+    if not isinstance(graph, CSRWithFrontiers) or not graph.frontier_sizes:
+        raise ValueError("the exact budget requires known active-frontier widths")
+    if graph.frontier_sizes[0] != 1 or any(not 1 <= size <= vertices for size in graph.frontier_sizes):
+        raise ValueError("invalid active-frontier widths")
+    return _frontier_reserve(len(graph), vertices, max(graph.frontier_sizes))

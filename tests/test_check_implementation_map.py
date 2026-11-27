@@ -294,29 +294,72 @@ def memory_cases(files):
     proposal = example.read_text(encoding="utf-8")
     resource_block = proposal[proposal.index("6.05 资源峰值。"):proposal.index("### 6.1 ")]
     replace(files["proposal"], "### 6.2 Update", resource_block + "### 6.2 Update")
-    entries = {
-        "金4": "minimum", "金5（预算字节对拍）": "maximum", "金5（上限成功）": "upper_limit",
-        "金5（下限指定错误）": "lower_limit", "金6": "compute",
-    }
-    rows = [f"| {key} | `../tests/test_pipeline.py::test_{name}` |" for key, name in entries.items()]
+    tests = files["tests"]
+    cases = tests.with_name("resource_cases.py")
+    copied = tests.with_name("resource_touchstone.py")
+    copied.write_bytes((SCRIPT.parents[1] / "examples/tests/resource_touchstone.py").read_bytes())
+    cases.write_text("""from tests.resource_touchstone import ResourceTouchstone as Stone
+from src.实现 import Pipeline, budget
+
+def small(): return (1,)
+def large(): return (2,)
+def recount(): return (3, 0, 4)
+
+CASE = Stone(entry=Pipeline.run, budget=budget, minimum=(small, 58),
+             maximum=(large, 111, ("CUDA错误2",)), compute=(recount, (3, 0, 4)))
+""", encoding="utf-8")
+    methods = {"minimum": ["assert_minimum_budget", "assert_minimum"],
+               "maximum": ["assert_maximum_budget", "assert_upper", "assert_lower"], "compute": ["assert_compute"]}
+    rows = []
+    with tests.open("a", encoding="utf-8") as stream:
+        stream.write("\nfrom tests.resource_cases import CASE\n")
+        for i, (role, calls) in enumerate(methods.items(), 4):
+            rows.append(f"| 金{i} | `../tests/test_pipeline.py::test_{role}` |")
+            stream.write(f"\ndef test_{role}():\n" + "".join(f"    CASE.{method}()\n" for method in calls))
     replace(files["map"], "\n\n## A2\n", "\n" + "\n".join(rows) + "\n\n## A2\n")
-    target = (
-        "函数：`../src/实现.py::Pipeline.run`\n"
-        "dataclass：`../src/实现.py::RunResult`"
-    )
-    replace(files["map"], target, target + "\n预算函数：`../src/实现.py::budget`")
+    target = "dataclass：`../src/实现.py::RunResult`"
+    replace(files["map"], target, target + "\n预算函数：`../src/实现.py::budget`\n试金石对象：../tests/resource_cases.py::CASE")
     with files["source"].open("a", encoding="utf-8") as stream:
         stream.write("\ndef budget(x, /, *, config):\n    return 58\n")
-    with files["tests"].open("a", encoding="utf-8") as stream:
-        for name in entries.values():
-            stream.write(f"\ndef test_{name}(): pass\n")
-    return files
+    return {**files, "cases": cases, "helper": copied}
 
 
-def test_cli_accepts_the_three_maximum_memory_roles_and_one_budget(memory_cases):
+def test_three_resource_tests_use_registered_instance_and_exact_copy(memory_cases):
     result = run_map(memory_cases)
-    assert result.returncode == 0
     assert result.stdout == "校验通过\n"
+
+
+@pytest.mark.parametrize("role,before,after,diagnostic", [
+    ("map", "试金石对象：../tests/resource_cases.py::CASE\n", "", "缺少试金石对象"),
+    ("cases", "entry=Pipeline.run", "entry=budget", "entry 与登记"),
+    ("cases", "budget=budget", "budget=Pipeline.run", "budget 与登记"),
+    ("cases", "budget=budget", "budget=budget, extra=1", "五个参数"),
+    ("cases", "small, 58", "small, 59", "minimum 期望"),
+    ("cases", "large, 111", "large, True", "maximum 期望"),
+    ("cases", "CUDA错误2", "MemoryError", "错误须与方案一致"),
+    ("cases", "compute=(recount, (3, 0, 4))", "compute=(recount, (3, 0, 5))", "compute 期望"),
+    ("cases", "def small()", "def small(size)", "须无参"),
+    ("tests", "CASE.assert_upper()", "CASE.assert_upper(1)", "仅调用"),
+    ("tests", "CASE.assert_upper()", "CASE.assert_lower()", "仅调用"),
+    ("tests", "CASE.assert_lower()", "pass", "仅调用"),
+    ("tests", "CASE.assert_compute()", "OTHER.assert_compute()", "登记的试金石对象"),
+    ("tests", "CASE.assert_compute()", "assert True\n    CASE.assert_compute()", "仅调用"),
+    ("tests", "def test_compute():", "def test_compute(request):", "无参"),
+    ("tests", "def test_minimum():", "@pytest.mark.skip\ndef test_minimum():", "装饰器"),
+])
+def test_resource_object_and_methods_must_match(memory_cases, role, before, after, diagnostic):
+    replace(memory_cases[role], before, after)
+    result = run_map(memory_cases)
+    assert result.returncode == 1
+    assert diagnostic in result.stdout
+
+
+def test_changing_only_helper_line_endings_fails(memory_cases):
+    helper = memory_cases["helper"]
+    original = helper.read_bytes()
+    helper.write_bytes(original.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") if b"\r\n" not in original
+                       else original.replace(b"\r\n", b"\n"))
+    assert "字节不同" in run_map(memory_cases).stdout
 
 
 @pytest.mark.parametrize(("number", "name"), [(4, "minimum"), (6, "compute")])
@@ -326,16 +369,12 @@ def test_cli_rejects_split_minimum_and_compute_entries(memory_cases, number, nam
     replace(memory_cases["map"], row, row + "\n" + row.replace(f"test_{name}`", "test_part`"))
     result = run_map(memory_cases)
     assert result.returncode == 1
-    assert result.stdout == f"A0 金{number} 应对应一个测试入口，登记了 2 个\n"
+    assert f"A0 金{number} 应对应一个测试入口，登记了 2 个" in result.stdout
 
 
 @pytest.mark.parametrize(("old", "new", "error"), [
-    ("| 金5（预算字节对拍） | `../tests/test_pipeline.py::test_maximum` |\n", "", "金5（预算字节对拍）"),
-    ("金5（上限成功）", "金5（下限指定错误）", "须登记一个测试入口，找到 2 个"),
-    ("金5（上限成功）", "金5", "最大显存金的测试入口职责无效"),
-    ("金5（上限成功）", "金5（其他）", "最大显存金的测试入口职责无效：其他"),
-    ("::test_upper_limit`", "::test_lower_limit`", "金5 重复映射同一单元测试"),
-    ("| 金4 |", "| 金4（上限成功） |", "仅最大显存金可登记测试入口职责"),
+    ("| 金5 | `../tests/test_pipeline.py::test_maximum` |\n", "", "金5 缺少单元测试映射"),
+    ("| 金5 |", "| 金5（上限成功） |", "不加职责后缀"),
     ("预算函数：`../src/实现.py::budget`\n", "", "金5 缺少预算函数入口"),
     ("::budget`", "::absent`", "无法静态确认输入接口"),
     ("::budget`", "::Pipeline.run`", "预算函数须独立"),
@@ -387,6 +426,7 @@ def test_cli_compares_positional_order_even_when_both_input_sets_match(memory_ca
 
 def test_cli_resolves_defaults_in_each_implementations_own_module(memory_cases):
     budget = memory_cases["source"].with_name("budget.py")
+    replace(memory_cases["cases"], "Pipeline, budget", "Pipeline\nfrom src.budget import budget")
     budget.write_text("LIMIT = 4\ndef budget(x, /, *, config=LIMIT): return 8\n", encoding="utf-8")
     replace(memory_cases["map"], "实现.py::budget", "budget.py::budget")
     replace(memory_cases["source"], "@unknown.decorator\nclass Pipeline", "LIMIT = 4\n@unknown.decorator\nclass Pipeline")
@@ -406,13 +446,13 @@ def test_cli_rejects_fixture_in_budget_slot(memory_cases):
     assert "budget 是 pytest fixture，不能登记为预算函数" in result.stdout
 
 
-def test_cli_accepts_native_budget_with_matching_positional_input_mapping(memory_cases):
+def test_native_budget_with_matching_signature_requires_the_constructor_to_use_its_binding(memory_cases):
     budget = memory_cases["source"].with_name("budget.cpp")
     budget.write_text("int budget(int x, int config) { return 8; }\n", encoding="utf-8")
     replace(memory_cases["map"], "实现.py::budget", "budget.cpp::budget")
     replace(memory_cases["source"], "run(self, x: int, /, *, config: Config)",
             "run(self, x: int, config: Config)")
-    assert run_map(memory_cases).stdout == "校验通过\n"
+    assert run_map(memory_cases).stdout == "A0 试金石对象：budget 与登记的源码入口不符\n"
 
 
 def test_cli_rejects_budget_without_memory_touchstones(files):

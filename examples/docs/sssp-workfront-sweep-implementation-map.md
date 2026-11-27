@@ -7,6 +7,7 @@
 函数：`../solver/workfront_sweep.py::workfront_sweep`
 dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 预算函数：`../solver/workfront_sweep.py::workfront_sweep_budget`
+试金石对象：`../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::RESOURCE`
 
 | 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
@@ -21,9 +22,7 @@ dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 | 金2 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t2_unreachable` |
 | 金3 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t3_shortest_path` |
 | 金4 | `../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::test_t4_minimum_memory` |
-| 金5（预算字节对拍） | `../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::test_t5_budget_bytes` |
-| 金5（上限成功） | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t5_upper_limit_success` |
-| 金5（下限指定错误） | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t5_lower_limit_cuda_error` |
+| 金5 | `../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::test_t5_maximum_memory` |
 | 金6 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t6_compute_counts` |
 
 ## A1 RelaxFrontier
@@ -31,6 +30,7 @@ dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 函数：`../solver/relax_frontier.py::relax_frontier`
 dataclass：`../solver/relax_frontier.py::RelaxFrontierResult`
 预算函数：`../solver/relax_frontier.py::relax_frontier_budget`
+试金石对象：`../tests/solver/relax_frontier/test_relax_frontier_budget.py::RESOURCE`
 
 | 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
@@ -45,9 +45,7 @@ dataclass：`../solver/relax_frontier.py::RelaxFrontierResult`
 |---|---|
 | 金7 | `../tests/solver/relax_frontier/test_relax_frontier.py::test_t7_relax_frontier` |
 | 金8 | `../tests/solver/relax_frontier/test_relax_frontier_budget.py::test_t8_minimum_memory` |
-| 金9（预算字节对拍） | `../tests/solver/relax_frontier/test_relax_frontier_budget.py::test_t9_budget_bytes` |
-| 金9（上限成功） | `../tests/solver/relax_frontier/test_relax_frontier.py::test_t9_upper_limit_success` |
-| 金9（下限指定错误） | `../tests/solver/relax_frontier/test_relax_frontier.py::test_t9_lower_limit_cuda_error` |
+| 金9 | `../tests/solver/relax_frontier/test_relax_frontier_budget.py::test_t9_maximum_memory` |
 | 金10 | `../tests/solver/relax_frontier/test_relax_frontier.py::test_t10_compute_counts` |
 
 ## A2 ReconstructPathImpl

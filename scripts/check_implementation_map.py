@@ -29,9 +29,11 @@ ALGORITHM_NUMBER = r"\d+(?:\.\d+)*"
 MAP_HEADER = ["方向", "方案变量", "代码变量"]
 PYTHON_MAP_HEADER = ["方向", "方案变量", "形参 / dataclass属性名称"]
 TEST_HEADER = ["试金石", "单元测试"]
-MAX_MEMORY_ROLES = ("预算字节对拍", "上限成功", "下限指定错误")
+RESOURCE_HELPER = Path(__file__).resolve().parents[1] / "examples/tests/resource_touchstone.py"
 TOUCHSTONE_TITLE = re.compile(r"- \*\*(金\d+)\*\*")
-MAX_MEMORY_EXPECTED = re.compile(r"  - \*\*期望\*\*：\s*R\s*=\s*\d+\s*字节\s*[；;]\s*error\s*=\s*\{[^{}]+\}\s*")
+MEMORY_EXPECTED = r"  - \*\*期望\*\*：\s*R\s*=\s*(\d+)\s*字节\s*"
+MIN_MEMORY_EXPECTED = re.compile(MEMORY_EXPECTED)
+MAX_MEMORY_EXPECTED = re.compile(MEMORY_EXPECTED + r"[；;]\s*error\s*=\s*\{([^{}]+)\}\s*")
 NO_VARIABLES = {"无", "（无）", "—", "-"}
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 SCOPE_NODES = (*FUNCTION_NODES, ast.ClassDef, ast.Lambda)
@@ -136,10 +138,25 @@ class ProposalStructureError(ValueError):
 class AlgorithmSpec:
     variables: list[tuple[str, str]]
     touchstones: list[str] = field(default_factory=list)
-    max_memory_touchstone: str | None = None
+    memory: "MemoryTouchstones | None" = None
+
+    @property
+    def max_memory_touchstone(self) -> str | None:
+        return self.memory.maximum if self.memory else None
 
 
-def max_memory_touchstone(lines: list[str], section_number: str, problems: list[str]) -> str | None:
+@dataclass(frozen=True)
+class MemoryTouchstones:
+    minimum: str
+    maximum: str
+    compute: str
+    minimum_bytes: int
+    maximum_bytes: int
+    errors: frozenset[str]
+    counts: tuple[int, int, int]
+
+
+def memory_touchstones(lines: list[str], section_number: str, problems: list[str]) -> MemoryTouchstones | None:
     """The resource peak table is followed by the minimum, maximum and compute cases, in that order."""
     heading = re.compile(rf"6\.{re.escape(section_number)}5\s+资源峰值。")
     start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
@@ -151,9 +168,19 @@ def max_memory_touchstone(lines: list[str], section_number: str, problems: list[
         return None
     cases = [i for i in range(table + 1, len(lines)) if TOUCHSTONE_TITLE.fullmatch(lines[i].rstrip())]
     if len(cases) == 3:
-        target = cases[1]
-        if target + 2 < cases[2] and MAX_MEMORY_EXPECTED.fullmatch(lines[target + 2]):
-            return TOUCHSTONE_TITLE.fullmatch(lines[target].rstrip())[1]
+        minimum, maximum, compute = cases
+        first = MIN_MEMORY_EXPECTED.fullmatch(lines[minimum + 2]) if minimum + 2 < maximum else None
+        target = MAX_MEMORY_EXPECTED.fullmatch(lines[maximum + 2]) if maximum + 2 < compute else None
+        counts = re.fullmatch(r"  - \*\*期望\*\*：\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*",
+                              lines[compute + 2]) if compute + 2 < len(lines) else None
+        if first and target and counts:
+            # An error's parentheses can contain comma-separated stage and CUDA-code conditions.
+            errors = re.split(r"[,，](?![^（(）)]*[）)])", target[2])
+            return MemoryTouchstones(
+                *(TOUCHSTONE_TITLE.fullmatch(lines[i].rstrip())[1] for i in cases),
+                int(first[1]), int(target[1]), frozenset(error.strip() for error in errors),
+                tuple(map(int, counts.groups())),
+            )
     problems.append(f"方案 A{section_number} 峰值表后的三个资源用例无法定位最大显存金")
     return None
 
@@ -183,7 +210,7 @@ def read_touchstones(
             problems.append(f"方案第六章重复定义 {algorithm}（第 {section.line} 行）")
         seen.add(algorithm)
         visible = outside_fences(body)
-        algorithms[algorithm].max_memory_touchstone = max_memory_touchstone(visible, number.group(1), problems)
+        algorithms[algorithm].memory = memory_touchstones(visible, number.group(1), problems)
         for offset, line in enumerate(visible, section.line + 1):
             if not line.startswith("- **金"):
                 continue
@@ -270,6 +297,7 @@ class Binding:
     variables: list[VariableBinding] = field(default_factory=list)
     tests: list[TestEntry] = field(default_factory=list)
     budget: tuple[Path, str] | None = None
+    resource_object: tuple[Path, str] | None = None
     problems: list[str] = field(default_factory=list)
 
 
@@ -354,6 +382,18 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
     seen = set()
     for line_number, line in enumerate(lines, start=first_line):
         if not line.strip():
+            continue
+        resource = re.match(r"^\s*试金石对象[:：](.*)$", line)
+        if resource:
+            context = f"{algorithm} 试金石对象"
+            if not target_found or header_found or binding.resource_object:
+                binding.problems.append(f"{context} 须在函数之后、变量表之前唯一登记")
+            try:
+                binding.resource_object = function_location(path.parent, resource[1], context)
+                if not binding.resource_object[1].isidentifier():
+                    binding.problems.append(f"{context} 须为模块级构造对象")
+            except ValueError as error:
+                binding.problems.append(str(error))
             continue
         budget = re.match(r"^\s*预算函数[:：](.*)$", line)
         if budget:
@@ -844,20 +884,126 @@ def interface_errors(
     return errors
 
 
+def resolved_reference(symbols, source, expression):
+    """Resolve a source-level name, module alias or class member without importing project code."""
+    if not isinstance(expression, (ast.Name, ast.Attribute)):
+        return None
+    parts = ast.unparse(expression).split(".")
+    for cut in range(len(parts), 0, -1):
+        found = symbols.symbol(source, ".".join(parts[:cut]))
+        if not found:
+            continue
+        owner, node = found
+        for name in parts[cut:]:
+            if not isinstance(node, ast.ClassDef):
+                return None
+            matches = [item for item in node.body if getattr(item, "name", None) == name]
+            if len(matches) != 1:
+                return None
+            node = matches[0]
+        return owner, node
+    return None
+
+
+def check_resource_object(binding, memory, budget, sources):
+    if not binding.resource_object:
+        raise ValueError("缺少试金石对象构造位置")
+    path, name = binding.resource_object
+    tree = load_source(path, sources)
+    if not isinstance(tree, ast.Module):
+        raise ValueError("试金石对象须在 Python 模块中构造")
+    symbols = Sources(path, tree)
+    source = symbols.source
+    assignments = [n for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+                   and any(isinstance(t, ast.Name) and t.id == name
+                           for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))]
+    if len(assignments) != 1 or not isinstance(constructor := assignments[0].value, ast.Call):
+        raise ValueError(f"{name} 须在登记位置唯一直接构造")
+    found = resolved_reference(symbols, source, constructor.func)
+    if not found or not isinstance(found[1], ast.ClassDef) or found[1].name != "ResourceTouchstone":
+        raise ValueError("构造函数须来自项目复制的 ResourceTouchstone")
+    if found[0].path.read_bytes() != RESOURCE_HELPER.read_bytes():
+        raise ValueError(f"帮助类文件与技能样例字节不同：{found[0].path}")
+    fields = {keyword.arg: keyword.value for keyword in constructor.keywords}
+    if constructor.args or len(constructor.keywords) != 5 or fields.keys() != {
+        "entry", "budget", "minimum", "maximum", "compute",
+    }:
+        raise ValueError("构造须使用 entry、budget、minimum、maximum、compute 五个参数")
+    for key, registered in (("entry", (binding.source, binding.function)), ("budget", budget)):
+        found = resolved_reference(symbols, source, fields[key])
+        if not registered or not found or found[0].path != registered[0]:
+            raise ValueError(f"{key} 与登记的源码入口不符")
+        target = python_function(found[0].tree, registered[1])
+        if target is not found[1]:
+            raise ValueError(f"{key} 与登记的源码入口不符")
+    for key, length, expected in (("minimum", 2, memory.minimum_bytes), ("maximum", 3, memory.maximum_bytes),
+                                  ("compute", 2, memory.counts)):
+        value = fields[key]
+        if not isinstance(value, ast.Tuple) or len(value.elts) != length:
+            raise ValueError(f"{key} 须为 {length} 项元组")
+        factory = resolved_reference(symbols, source, value.elts[0])
+        if not factory or not isinstance(factory[1], ast.FunctionDef):
+            raise ValueError(f"{key} 的输入构造或复算函数无法定位")
+        args = factory[1].args
+        if args.posonlyargs or args.args or args.kwonlyargs or args.vararg or args.kwarg:
+            raise ValueError(f"{key} 的输入构造或复算函数须无参")
+        try:
+            literal = ast.literal_eval(value.elts[1])
+        except (ValueError, TypeError):
+            literal = None
+        if repr(literal) != repr(expected):
+            raise ValueError(f"{key} 期望须与方案字面量 {expected!r} 一致")
+    allowed = ast.literal_eval(fields["maximum"].elts[2])
+    if (type(allowed) is not tuple or not all(type(item) is str for item in allowed)
+            or len(allowed) != len(memory.errors) or set(allowed) != memory.errors):
+        raise ValueError("maximum 允许的错误须与方案一致")
+    return path, constructor.lineno, constructor.col_offset
+
+
+def check_resource_test(path, tree, function, methods, registered):
+    definition = python_function(tree, function, test=True)
+    args = definition.args
+    positional = [*args.posonlyargs, *args.args]
+    if "." in function and positional and positional[0].arg == "self":
+        positional = positional[1:]
+    if positional or args.kwonlyargs or args.vararg or args.kwarg or definition.decorator_list:
+        raise ValueError("资源 pytest 须为无参且无装饰器的测试入口")
+    body = definition.body[1:] if ast.get_docstring(definition) is not None else definition.body
+    symbols = Sources(path, tree)
+    if len(body) != len(methods):
+        raise ValueError(f"测试体须依次且仅调用 {', '.join(methods)}")
+    for statement, method in zip(body, methods):
+        call = statement.value if isinstance(statement, ast.Expr) else None
+        if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute)
+                or call.func.attr != method or call.args or call.keywords):
+            raise ValueError(f"测试体须依次且仅调用 {', '.join(methods)}")
+        found = resolved_reference(symbols, symbols.source, call.func.value)
+        if found and isinstance(found[1], ast.AnnAssign):
+            found = found[0], found[1].value
+        if not found or (found[0].path, found[1].lineno, found[1].col_offset) != registered:
+            raise ValueError(f"{method} 须调用登记的试金石对象")
+
+
 def test_mapping_errors(
     binding: Binding, spec: AlgorithmSpec, sources: dict[Path, ast.Module | str],
-    owners: dict[tuple[Path, str], str],
+    owners: dict[tuple[Path, str], str], budget,
 ) -> list[str]:
     errors = []
+    registered = None
+    methods = {}
+    if memory := spec.memory:
+        methods = {memory.minimum: ("assert_minimum_budget", "assert_minimum"),
+                   memory.maximum: ("assert_maximum_budget", "assert_upper", "assert_lower"),
+                   memory.compute: ("assert_compute",)}
+        try:
+            registered = check_resource_object(binding, memory, budget, sources)
+        except (OSError, ValueError, TypeError, SyntaxError) as error:
+            errors.append(f"{binding.algorithm} 试金石对象：{error}")
+    elif binding.resource_object:
+        errors.append(f"{binding.algorithm} 无资源试金石却登记了试金石对象")
     counts = Counter(entry.stone for entry in binding.tests)
     for stone in spec.touchstones:
-        if stone == spec.max_memory_touchstone:
-            roles = Counter(entry.role for entry in binding.tests if entry.stone == stone)
-            for role in MAX_MEMORY_ROLES:
-                if roles[role] != 1:
-                    key = f"{binding.algorithm} {stone}（{role}）"
-                    errors.append(f"{key}须登记一个测试入口，找到 {roles[role]} 个")
-        elif not counts[stone]:
+        if not counts[stone]:
             errors.append(f"{binding.algorithm} {stone} 缺少单元测试映射")
         elif counts[stone] > 1:
             errors.append(f"{binding.algorithm} {stone} 应对应一个测试入口，登记了 {counts[stone]} 个")
@@ -867,10 +1013,8 @@ def test_mapping_errors(
         if stone not in spec.touchstones:
             errors.append(f"{context}：该子过程的方案中无此试金石")
         else:
-            if stone == spec.max_memory_touchstone and entry.role not in MAX_MEMORY_ROLES:
-                errors.append(f"{context}：最大显存金的测试入口职责无效：{entry.role or '未填写'}")
-            elif stone != spec.max_memory_touchstone and entry.role:
-                errors.append(f"{context}：仅最大显存金可登记测试入口职责")
+            if entry.role:
+                errors.append(f"{context}：每金登记一个入口，不加职责后缀")
             previous = owners.setdefault((path, function), stone)
             if previous != stone:
                 errors.append(f"{context}：测试入口已登记给 {previous}")
@@ -878,6 +1022,10 @@ def test_mapping_errors(
             source = load_source(path, sources)
             if isinstance(source, ast.Module):
                 check_python_entry(path, source, function, "测试入口")
+                if stone in methods and registered:
+                    check_resource_test(path, source, function, methods[stone], registered)
+            elif stone in methods:
+                raise ValueError("资源试金石须登记 pytest 函数")
             else:
                 native_definition(source, function)
         except (OSError, SyntaxError, ValueError, RecursionError) as error:
@@ -937,7 +1085,7 @@ def check_map(path: Path) -> list[str]:
         resolve_rows(binding, interface)
         spec = expected.get(algorithm, AlgorithmSpec([]))
         errors.extend(interface_errors(binding, spec.variables, interface))
-        errors.extend(test_mapping_errors(binding, spec, sources, test_owners))
+        errors.extend(test_mapping_errors(binding, spec, sources, test_owners, binding.budget))
         if binding.budget:
             if binding.budget in algorithm_targets or binding.budget in test_targets:
                 errors.append(f"{algorithm} 预算函数须独立于 A 过程及测试入口")
