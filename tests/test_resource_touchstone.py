@@ -146,6 +146,25 @@ def test_budget_and_compute_do_not_open_cuda():
         resource.assert_compute()
 
 
+def test_module_service_is_lazy_and_reused_but_every_trial_runs(monkeypatch):
+    from unittest.mock import Mock
+
+    device = Device()
+    allocator = Mock(return_value=device)
+    monkeypatch.setattr(helper, "_CudaSession", allocator)
+    with helper.resource_test_session():
+        case().assert_compute()
+        allocator.assert_not_called()
+        resource = case()
+        resource.assert_minimum()
+        resource.assert_upper()
+        resource.assert_lower()
+    allocator.assert_called_once()
+    assert len(device.runs) == 3
+    case().assert_minimum()
+    assert allocator.call_count == 2
+
+
 @pytest.mark.parametrize("failure, accepted", [
     ("transfer", True), ("factory", False), ("runtime", False), ("copy_other_error", False), ("success", False),
 ])
@@ -217,6 +236,126 @@ def test_only_lower_accepts_whitelisted_transfer_oom_before_dispatch():
             case(maximum=(factory, 20 * MIB, ("CUDA错误2",))).assert_lower()
         with pytest.raises(AssertionError, match="one entry dispatch"):
             case(maximum=(target_input, 20 * MIB + 1, ("torch.OutOfMemoryError",))).assert_lower()
+
+
+def test_positional_inputs_warm_modules_before_uploading_only_selected_tensors(monkeypatch):
+    events = []
+
+    class Tensor:
+        device = SimpleNamespace(type="cpu")
+
+        def to(self, device):
+            events.append(("copy", device))
+            return id(self)
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(Tensor=Tensor))
+
+    @helper.cuda_warmup(lambda: events.append("load module"))
+    @helper.cuda_input_arguments(0, 2)
+    def factory():
+        return Tensor(), object(), Tensor()
+
+    assert not events
+    helper.warm_cuda_runtime(factory)
+    values = factory()
+    assert helper.prepare_cuda_inputs(factory, values) == (id(values[0]), values[1], id(values[2]))
+    assert events == ["load module", ("copy", "cuda:0"), ("copy", "cuda:0")]
+
+
+@pytest.mark.parametrize("constructor, device, exception, attributed", [
+    ("empty", "cuda:0", "oom", True), ("full", "cuda", "oom", True), ("zeros", "cuda:0", "oom", True),
+    ("empty", "cpu", "oom", False), ("empty", None, "oom", False),
+    ("zero_", "cuda:0", "oom", False), ("empty", "cuda:0", "runtime", False),
+])
+def test_input_allocation_only_attributes_the_failed_cuda_constructor(monkeypatch, constructor, device,
+                                                                    exception, attributed):
+    class Oom(RuntimeError):
+        pass
+
+    raised = Oom("oom") if exception == "oom" else RuntimeError("unrelated")
+
+    def fail(*args, **kwargs):
+        raise raised
+
+    modes = []
+
+    class Mode:
+        def __enter__(self):
+            modes.append(self)
+
+        def __exit__(self, *exc):
+            modes.pop()
+
+    api = {name: (lambda *args, **kwargs: fail(*args, **kwargs)) for name in ("empty", "full", "zeros", "zero_")}
+    torch = SimpleNamespace(**api, OutOfMemoryError=Oom, device=lambda name: SimpleNamespace(type=name.split(":")[0]))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "torch.overrides", SimpleNamespace(TorchFunctionMode=Mode))
+    ledger = {}
+    token = helper._input_ledger.set(ledger)
+    try:
+        with pytest.raises(type(raised)) as caught, helper.cuda_input_allocation():
+            modes[-1].__torch_function__(api[constructor], (), (1,), {"device": device})
+    finally:
+        helper._input_ledger.reset(token)
+    assert caught.value is raised
+    assert (ledger.get("_owner_oom") is raised) == attributed
+
+
+def test_trial_rejects_change_in_runtime_reserve_after_calibration(monkeypatch):
+    class ChangingDevice(Device):
+        runtime_pool_bytes = 32 * MIB
+
+        def run(self, entry, factory, cap):
+            self.runtime_pool_bytes = 0
+            return super().run(entry, factory, cap)
+
+    monkeypatch.setattr(helper, "_CudaSession", ChangingDevice)
+    with pytest.raises(AssertionError, match="runtime pool differs from calibration"):
+        case().assert_minimum()
+
+
+@pytest.mark.parametrize("startup_fails, shrink", [(False, False), (True, False), (False, True)])
+def test_warp_startup_restores_the_workload_pool_and_checks_its_reserve(monkeypatch, startup_fails, shrink):
+    import ctypes
+    from contextlib import nullcontext
+
+    events = []
+    reserved = 32 * MIB
+
+    class Driver:
+        device = ctypes.c_int(0)
+
+        def call(self, name, *args):
+            if name == "cuDeviceGetMemPool":
+                args[0]._obj.value = 11
+            elif name == "cuMemPoolCreate":
+                args[0]._obj.value = 22
+            elif name == "cuDeviceSetMemPool":
+                events.append(("current", args[1].value))
+            elif name == "cuMemPoolGetAttribute":
+                args[2]._obj.value = reserved
+            elif name == "cuMemAllocFromPoolAsync":
+                assert args[1].value == reserved and args[2].value == 22
+                args[0]._obj.value = 42
+            elif name == "cuMemPoolDestroy":
+                events.append(("destroy", args[0].value))
+
+    def sync(device):
+        assert events[-1] == ("current", 22)
+        if startup_fails:
+            raise RuntimeError("startup failed")
+
+    monkeypatch.setattr(helper, "_Driver", Driver)
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(init=lambda: None, synchronize_device=sync,
+                                                            ScopedDevice=lambda device: nullcontext()))
+    ledger = {}
+    expected = pytest.raises(RuntimeError) if startup_fails or shrink else nullcontext()
+    with expected:
+        with helper._warp_runtime_pool(ledger):
+            assert ledger["runtime_pool_bytes"] == 32 * MIB and events[-1] == ("current", 11)
+            if shrink:
+                reserved = 0
+    assert events == [("current", 22), ("current", 11), ("destroy", 22)]
 
 
 @pytest.mark.parametrize("bad", [None, (0, True, 1), (0, 2.0, 1), (0, 2, 2), [0, 2, 1]])

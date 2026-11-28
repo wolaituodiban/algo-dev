@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from functools import wraps
@@ -23,6 +23,87 @@ from pathlib import Path
 MIB = 1 << 20
 ALLOCATION_ERROR_EXIT_CODE = 3
 _CUDA_TRANSFER = "Tensor.to(cuda)"
+_CUDA_INPUT_OWNER = "CUDA input allocation"
+_input_ledger = ContextVar("resource_input_ledger", default=None)
+_module_device = ContextVar("resource_module_device", default=None)
+
+
+@contextmanager
+def resource_test_session():
+    """Lazily reuse a verified private MPS server; each capped trial still starts a fresh client."""
+    with ExitStack() as stack:
+        device = None
+        lock = Lock()
+
+        @contextmanager
+        def acquire():
+            nonlocal device
+            with lock:
+                if device is None:
+                    device = stack.enter_context(_CudaSession())
+                yield device
+
+        token = _module_device.set(acquire)
+        try:
+            yield
+        finally:
+            _module_device.reset(token)
+
+
+def cuda_input_arguments(*positions):
+    """Declare positional CPU tensors that belong on the tested device."""
+    if not positions or any(type(i) is not int or i < 0 for i in positions) or len(set(positions)) != len(positions):
+        raise ValueError("expected distinct nonnegative tensor argument positions")
+
+    def decorate(factory):
+        factory._cuda_input_arguments = positions
+        return factory
+
+    return decorate
+
+
+def cuda_warmup(load_modules):
+    """Load the entry's actual device modules before measuring input and output allocations."""
+    def decorate(factory):
+        factory._cuda_warmup = load_modules
+        return factory
+
+    return decorate
+
+
+def warm_cuda_runtime(factory):
+    """Prepare lazy modules before constructing any budgeted device owners."""
+    warmup = getattr(factory, "_cuda_warmup", None)
+    if warmup is not None:
+        warmup()
+
+
+@contextmanager
+def cuda_input_allocation():
+    """Attribute a CUDA owner allocation inside a declared input constructor."""
+    ledger = _input_ledger.get()
+    if ledger is None:
+        yield
+        return
+    import torch
+    from torch.overrides import TorchFunctionMode
+
+    constructors = (torch.empty, torch.full, torch.zeros)
+
+    class ObserveOwner(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            device = kwargs.get("device")
+            if func not in constructors or device is None or torch.device(device).type != "cuda":
+                return func(*args, **kwargs)
+            try:
+                return func(*args, **kwargs)
+            except torch.OutOfMemoryError as error:
+                ledger["_owner_oom"] = error
+                raise
+
+    with ObserveOwner():
+        yield
 
 
 def cuda_input_fields(argument, *fields):
@@ -44,24 +125,29 @@ def cuda_input_fields(argument, *fields):
 def prepare_cuda_inputs(factory, values, *, _ledger=None):
     """Upload only the declared fields, keeping all other inputs as supplied by the factory."""
     spec = getattr(factory, "_cuda_input_fields", None)
-    if spec is None:
+    positions = getattr(factory, "_cuda_input_arguments", ())
+    if spec is None and not positions:
         return values
     import torch
 
-    argument, fields = spec
-    source = values[argument]
-    moved = {}
-    for name in fields:
-        tensor = getattr(source, name)
+    def upload(tensor):
         if type(tensor) is not torch.Tensor or tensor.device.type != "cpu":
-            raise TypeError(f"expected a CPU tensor for input {argument!r}.{name}")
+            raise TypeError("expected a CPU tensor for CUDA input transfer")
         try:
-            moved[name] = tensor.to("cuda:0")
+            return tensor.to("cuda:0")
         except torch.OutOfMemoryError as error:
             if _ledger is not None:
                 _ledger["_transfer_oom"] = error
             raise
-    target = replace(source, **moved)
+    if positions:
+        if not isinstance(values, tuple) or max(positions) >= len(values):
+            raise TypeError("declared tensor position is missing from input tuple")
+        values = tuple(upload(value) if i in positions else value for i, value in enumerate(values))
+    if spec is None:
+        return values
+    argument, fields = spec
+    source = values[argument]
+    target = replace(source, **{name: upload(getattr(source, name)) for name in fields})
     if isinstance(values, tuple):
         return (*values[:argument], target, *values[argument + 1:])
     return {**values, argument: target}
@@ -181,15 +267,18 @@ class ResourceTouchstone:
                 if type(sample) is not int or sample < 0:
                     raise AssertionError("headroom_bytes must be a nonnegative integer")
                 headroom = ((sample + MIB - 1) // MIB) * MIB
-                device.record(phase="headroom_frozen", sample_bytes=sample, headroom_bytes=headroom)
-                self._headroom_by_device[device.gpu_uuid] = headroom
+                runtime_pool = getattr(device, "runtime_pool_bytes", None)
+                device.record(phase="headroom_frozen", sample_bytes=sample, headroom_bytes=headroom,
+                              runtime_pool_bytes=runtime_pool)
+                self._headroom_by_device[device.gpu_uuid] = headroom, runtime_pool
             return self._headroom_by_device[device.gpu_uuid]
 
     def _trial(self, role, percent):
         reserve = self._reserve(role)
         factory = self._minimum_input if role == "minimum" else self._maximum_input
-        with _CudaSession() as device:
-            headroom = self._headroom(device)
+        session = _module_device.get() or _CudaSession
+        with session() as device:
+            headroom, calibrated_pool = self._headroom(device)
             denominator = 100 * MIB
             cap = (100 * headroom + percent * reserve + denominator - 1) // denominator
             if percent == 95:
@@ -198,16 +287,20 @@ class ResourceTouchstone:
                 if cap < 1:
                     raise AssertionError(f"no positive MiB lower limit below {headroom + reserve} bytes")
             result = device.run(self._entry, factory, cap)
+            if (calibrated_pool is not None and isinstance(result, ResourceResult)
+                    and result.status in {"success", "allocation_error"} and device.runtime_pool_bytes != calibrated_pool):
+                self._fail_trial("runtime pool differs from calibration", cap, result)
         if not isinstance(result, ResourceResult):
             raise AssertionError("backend did not return a ResourceResult")
         if result.timed_out:
             self._fail_trial("child timed out", cap, result)
         if type(result.exit_code) is not int or result.exit_code < 0:
             self._fail_trial("child has no normal process exit", cap, result)
-        transfer_oom = (percent == 95 and getattr(factory, "_cuda_input_fields", None) is not None
-                        and result.entry_calls == 0 and result.status == "allocation_error"
-                        and result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_TRANSFER))
-        if type(result.entry_calls) is not int or (result.entry_calls != 1 and not transfer_oom):
+        staged = hasattr(factory, "_cuda_input_fields") or hasattr(factory, "_cuda_input_arguments")
+        input_oom = (percent == 95 and result.entry_calls == 0 and result.status == "allocation_error"
+                     and (result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_INPUT_OWNER)
+                          or staged and result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_TRANSFER)))
+        if type(result.entry_calls) is not int or (result.entry_calls != 1 and not input_oom):
             self._fail_trial("child must report exactly one entry dispatch", cap, result)
         return result, cap
 
@@ -245,8 +338,10 @@ def _matches_error(rule, error):
         if code:
             if type(error.code) is not int or error.code != int(code[1]):
                 return False
-        elif error.stage not in condition.split("/"):
-            return False
+        else:
+            stages = condition.split("/")
+            if error.stage not in stages and not ("输入" in stages and error.stage in {_CUDA_TRANSFER, _CUDA_INPUT_OWNER}):
+                return False
     return True
 
 
@@ -307,6 +402,67 @@ def _pool_allocate(size):
     driver.call("cuMemAllocAsync", ctypes.byref(pointer), ctypes.c_size_t(size), ctypes.c_void_p())
     driver.call("cuMemFreeAsync", pointer, ctypes.c_void_p())
     driver.call("cuCtxSynchronize")
+
+
+class _PoolProperties(ctypes.Structure):
+    # CUmemPoolProps v1. The trailing extension fields use their default (zero) values.
+    _fields_ = [("alloc_type", ctypes.c_int), ("handle_types", ctypes.c_int),
+                ("location_type", ctypes.c_int), ("location_id", ctypes.c_int),
+                ("win32_security", ctypes.c_void_p), ("reserved", ctypes.c_ubyte * 64)]
+
+
+@contextmanager
+def _warp_runtime_pool(ledger):
+    """Keep Warp's stream bootstrap reserve separate from the allocator used by the entry."""
+    try:
+        import warp
+    except ModuleNotFoundError as error:
+        if error.name != "warp":
+            raise
+        ledger["runtime_pool_bytes"] = 0
+        yield
+        return
+    driver = _Driver()
+    previous, pool = ctypes.c_void_p(), ctypes.c_void_p()
+    driver.call("cuDeviceGetMemPool", ctypes.byref(previous), driver.device)
+    props = _PoolProperties(alloc_type=1, location_type=1, location_id=driver.device.value)
+    driver.call("cuMemPoolCreate", ctypes.byref(pool), ctypes.byref(props))
+    try:
+        threshold = ctypes.c_uint64(2**64 - 1)
+        driver.call("cuMemPoolSetAttribute", pool, 4, ctypes.byref(threshold))
+        driver.call("cuDeviceSetMemPool", driver.device, pool)
+        try:
+            warp.init()
+            warp.synchronize_device("cuda:0")
+        finally:
+            driver.call("cuDeviceSetMemPool", driver.device, previous)
+        current = ctypes.c_uint64()
+        driver.call("cuMemPoolGetAttribute", pool, 5, ctypes.byref(current))
+        ledger["runtime_pool_bytes"] = current.value
+        # CUDA may lend an idle pool's backing to another allocator even with its release
+        # threshold set. Keep exactly the storage already acquired by Warp unavailable to
+        # the workload under pressure, so calibrated H stays a physical, fixed overhead.
+        pin = ctypes.c_uint64()
+        try:
+            if current.value:
+                with warp.ScopedDevice("cuda:0"):
+                    driver.call("cuMemAllocFromPoolAsync", ctypes.byref(pin), ctypes.c_size_t(current.value),
+                                pool, ctypes.c_void_p())
+                    driver.call("cuCtxSynchronize")
+                driver.call("cuMemPoolGetAttribute", pool, 5, ctypes.byref(current))
+                if current.value != ledger["runtime_pool_bytes"]:
+                    raise RuntimeError("holding the runtime reserve grew its pool")
+            yield
+        finally:
+            if pin.value:
+                with warp.ScopedDevice("cuda:0"):
+                    driver.call("cuMemFreeAsync", pin, ctypes.c_void_p())
+                    driver.call("cuCtxSynchronize")
+            driver.call("cuMemPoolGetAttribute", pool, 5, ctypes.byref(current))
+            if current.value != ledger["runtime_pool_bytes"]:
+                raise RuntimeError("CUDA runtime pool reservation changed across the measured workload")
+    finally:
+        driver.call("cuMemPoolDestroy", pool)
 
 
 _scan_sample = ContextVar("warp_scan_return_sample", default=None)
@@ -378,10 +534,10 @@ def _watch_warp_scans(enabled, ledger):
         ledger.pop("_warp_scan_exception", None)
 
 
-def _observe_device(invoke, args, kwargs, cap_bytes, ledger):
+def _observe_device(invoke, args, kwargs, cap_bytes, ledger, *, measure_torch=True):
     """Measure the CUDA default pool and, when installed, PyTorch's native allocator on device zero."""
     try:
-        import torch
+        torch = import_module("torch") if measure_torch else None
     except ModuleNotFoundError as error:
         if error.name != "torch":
             raise
@@ -508,7 +664,7 @@ def _error_chain(error):
     return tuple(chain)
 
 
-def _worker(request):
+def _worker(request, *, physical=False):
     sys.path[:0] = request["search_path"]
     ledger = {}
     entry_calls = 0
@@ -520,18 +676,20 @@ def _worker(request):
 
     try:
         observer = _resolve(request["observer"])
-        with _watch_warp_scans(observer is _observe_device and request["factory"] is not None, ledger):
+        workload = observer is _observe_device and request["factory"] is not None
+        runtime_scope = _warp_runtime_pool(ledger) if physical and workload else nullcontext()
+        with runtime_scope, _watch_warp_scans(workload, ledger):
             entry = _resolve(request["entry"])
             factory = _resolve(request["factory"]) if request["factory"] else None
-            values = factory() if factory else tuple(request["args"])
-            if getattr(factory, "_cuda_input_fields", None) is not None:
+            warm_cuda_runtime(factory)
+            token = _input_ledger.set(ledger)
+            try:
+                values = factory() if factory else tuple(request["args"])
+            finally:
+                _input_ledger.reset(token)
+            if hasattr(factory, "_cuda_input_fields") or hasattr(factory, "_cuda_input_arguments"):
                 import torch
 
-                if "warp" in sys.modules:
-                    import warp
-
-                    warp.init()
-                    warp.synchronize_device("cuda:0")
                 torch.cuda.init()
                 values = prepare_cuda_inputs(factory, values, _ledger=ledger)
             if isinstance(values, dict):
@@ -540,11 +698,13 @@ def _worker(request):
                 args, kwargs = values, {}
             else:
                 raise TypeError("input factory must return a tuple or a dictionary")
-            peak = observer(invoke, args, kwargs, request["cap_mib"] * MIB, ledger)
+            options = {"measure_torch": False} if observer is _observe_device and entry is _pool_allocate else {}
+            peak = observer(invoke, args, kwargs, request["cap_mib"] * MIB, ledger, **options)
         result = ResourceResult(exit_code=0, status="success", entry_calls=entry_calls, peak_bytes=peak)
     except Exception as error:
         transfer_oom = ledger.pop("_transfer_oom", None) is error
-        allocation = ledger.pop("_target_allocation_error", None) is error or transfer_oom
+        owner_oom = ledger.pop("_owner_oom", None) is error
+        allocation = ledger.pop("_target_allocation_error", None) is error or transfer_oom or owner_oom
         code = ALLOCATION_ERROR_EXIT_CODE if allocation else 2
         evidence = ErrorEvidence(
             exception_type=_qualified_error(error), stage=getattr(error, "stage", ledger.get("allocation_stage", "observer")),
@@ -556,11 +716,14 @@ def _worker(request):
             evidence = ErrorEvidence(_qualified_error(error), "Warp CUDA", 2)
         if transfer_oom:
             evidence = ErrorEvidence(_qualified_error(error), _CUDA_TRANSFER, chain=_error_chain(error))
+        if owner_oom:
+            evidence = ErrorEvidence(_qualified_error(error), _CUDA_INPUT_OWNER, chain=_error_chain(error))
         result = ResourceResult(
             exit_code=code, status="allocation_error" if allocation else "operation_error",
             entry_calls=entry_calls, error=evidence, raw_stderr=str(error),
         )
     ledger.pop("_target_allocation_error", None)
+    ledger.pop("_owner_oom", None)
     print(_PREFIX + json.dumps({"result": asdict(result), "ledger": ledger}), flush=True)
     return result.exit_code
 
@@ -637,6 +800,7 @@ class _CudaSession:
 
     def _dispatch(self, entry, args, cap_mib, *, factory=None, phase):
         request = {"entry": _name(entry), "args": list(args), "factory": _name(factory) if factory else None,
+                   "helper_module": __name__,
                    "observer": _name(self.adapter.observe), "cap_mib": cap_mib, "search_path": list(map(str, sys.path))}
         serialized = json.dumps(request)
         environment = {**self.environment, "CUDA_MPS_PINNED_DEVICE_MEM_LIMIT": f"0={cap_mib}"}
@@ -719,10 +883,12 @@ class _CudaSession:
         result, ledger = self._dispatch(entry, (), 1024, factory=factory, phase="headroom_calibration")
         if result.exit_code != 0 or result.status != "success" or result.entry_calls != 1 or result.peak_bytes is None:
             raise RuntimeError(f"headroom calibration failed: {result!r}")
+        self.runtime_pool_bytes = ledger.get("runtime_pool_bytes")
         return ledger["headroom_bytes"]
 
     def run(self, entry, factory, cap_mib):
-        result, _ = self._dispatch(entry, (), cap_mib, factory=factory, phase="touchstone")
+        result, ledger = self._dispatch(entry, (), cap_mib, factory=factory, phase="touchstone")
+        self.runtime_pool_bytes = ledger.get("runtime_pool_bytes")
         return result
 
 
@@ -741,7 +907,9 @@ def main():
             print(error, file=sys.stderr)
             return 4
         return 0
-    return _worker(json.loads(options.worker))
+    request = json.loads(options.worker)
+    sys.modules[request["helper_module"]] = sys.modules[__name__]
+    return _worker(request, physical=True)
 
 
 if __name__ == "__main__":
