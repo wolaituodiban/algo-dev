@@ -1,3 +1,4 @@
 tmp/
+.venv/
 *.log
 __pycache__/
