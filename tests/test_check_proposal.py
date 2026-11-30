@@ -23,8 +23,6 @@ NAIVE_VARIABLE_TABLE = "|变量|符号|语义|\n|---|---|---|\n|输入|$x$|给�
 VARIABLE_TABLE = "|变量|符号|CPU对象属性|GPU张量形状|语义|\n|---|---|---|---|---|\n|输入|$x$|||给定输入|"
 PSEUDOCODE = """```text
 Algorithm P0: ReturnInput(x)
-输入: 输入x
-输出: 输入x
 
 1  return x
 ```"""
@@ -53,7 +51,7 @@ CHAPTER_FOUR = "### 4.1 返回输入 ReturnInput\n\n" + CHAPTER_THREE.replace(
     "Algorithm P0:",
     "Algorithm P1:",
     1,
-)
+).replace("ReturnInput(x)\n", "ReturnInput(x)\nCalled by: P0-L1\n", 1)
 COMPLEXITY_TABLE = """|操作（来源行）|单次/单位成本|频次阶|小计|span|
 |---|---|---|---|---|
 |返回输入（A0-L1）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
@@ -62,7 +60,9 @@ CHAPTER_FIVE_SECTION = CHAPTER_FOUR.replace(
     "### 4.1",
     "### 5.0",
     1,
-).replace("Algorithm P1:", "Algorithm A0:", 1).replace(NAIVE_VARIABLE_TABLE, VARIABLE_TABLE)
+).replace("Algorithm P1:", "Algorithm A0:", 1).replace("P0-L1\n", "宿主入口\n", 1).replace(
+    NAIVE_VARIABLE_TABLE, VARIABLE_TABLE,
+)
 CHAPTER_FIVE = """**调用拓扑**：
 
 ```text
@@ -386,6 +386,52 @@ def test_chapter_three_rejects_extra_pseudocode_content(tmp_path, capsys):
     status, output = run_chapter_three_check(chapter, tmp_path, capsys)
     assert status == 1
     assert "CHAPTER_THREE" in output
+
+
+@pytest.mark.parametrize("extra", [
+    "输入: x", "输出：x", "前提: x 有效", "约定: V_A9 仅用于资源证明", "任意字段：x",
+    "无标签的额外说明。", "   约定：V_A11", "2  仅用于资源证明。", "2  约定: V_A9",
+    "Called by: P1-L2", "Algorithm P0: Again(x)", "2  return x  约定：V_A9",
+])
+def test_pseudocode_rejects_extraneous_lines(tmp_path, capsys, extra):
+    chapter = CHAPTER_THREE.replace("1  return x", "1  return x\n" + extra)
+    document = proposal(SOLVER_TITLE, SOLVER_REFERENCES, chapter_three=chapter)
+    status, output = run_check(document, tmp_path, capsys)
+    line = document.splitlines().index(extra) + 1
+    assert status == 1
+    assert f"proposal.md:{line}:" in output and "PSEUDOCODE_CONTENT" in output
+
+
+@pytest.mark.parametrize("extra", ["输入: x", "输出：x", "前提: x 有效", "约定: V_A9", "无标签说明。"])
+def test_pseudocode_rejects_extra_header_fields(tmp_path, capsys, extra):
+    chapter = CHAPTER_FOUR.replace("Called by: P0-L1", "Called by: P0-L1\n" + extra)
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1 and "PSEUDOCODE_CONTENT" in output
+
+
+def test_caller_and_explanations_cannot_satisfy_symbol_check(tmp_path, capsys):
+    chapter = CHAPTER_FIVE.replace("宿主入口", "V_A9").replace(
+        "**中间变量表**\n\n" + VARIABLE_TABLE,
+        "**中间变量表**\n\n" + VARIABLE_TABLE + "\n|驻留数据|V_A9|||仅作证明|",
+    ).replace("1  return x", "约定: V_A9 仅用于资源证明\n\n1  return x")
+    status, output = run_chapter_five_check(chapter, tmp_path, capsys)
+    assert status == 1
+    assert "PSEUDOCODE_CONTENT" in output and "not used in pseudocode: V_A9" in output
+
+
+@pytest.mark.parametrize("separator", ["\n", "   "])
+def test_pseudocode_accepts_wrapped_signature_expression_and_caller(tmp_path, capsys, separator):
+    chapter = CHAPTER_FOUR.replace("ReturnInput(x)\nCalled by:", "ReturnInput(\n    x)" + separator + "Called by:")
+    chapter = chapter.replace("1  return x", '1  x ← Select(\n         x, "约定: 不是字段")\n2  return x')
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 0, output
+
+
+@pytest.mark.parametrize("replacement", ["", "Called by:", "Called by: P0-L1\nCalled by: P0-L2"])
+def test_subprocedure_requires_one_caller(tmp_path, capsys, replacement):
+    chapter = CHAPTER_FOUR.replace("Called by: P0-L1", replacement)
+    status, output = run_chapter_four_check(chapter, tmp_path, capsys)
+    assert status == 1 and "PSEUDOCODE" in output
 
 
 def test_chapter_three_requires_pseudocode(tmp_path, capsys):

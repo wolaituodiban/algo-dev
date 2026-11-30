@@ -25,7 +25,7 @@
 |变量|符号|语义|
 |---|---|---|
 |图|G|问题文档；顶点集V、边集E|
-|权重|w|问题文档|
+|权重|w|每条边的非负权重，见问题文档|
 |起点|s|问题文档|
 |终点|t|问题文档|
 
@@ -47,9 +47,6 @@
 
 ```text
 Algorithm P0: Dijkstra(G, s, t)
-输入: 图 G=(V,E), 权重 w(u,v)≥0; 起点 s, 终点 t
-输出: 问题式(1) 最优的 s→t 路径 P; 无路径时报告不可达
-前提: w(u,v) ≥ 0（非负权）
 
 1  d[s] ← 0
 2  parent[s] ← NIL
@@ -93,8 +90,6 @@ Algorithm P0: Dijkstra(G, s, t)
 
 ```text
 Algorithm P1: ReconstructPath(parent, t)   Called by: P0-L13
-输入: 父指针数组 parent; 终点 t
-输出: 路径序列 P (s → … → t)
 
 1  P ← [t]
 2  u ← t
@@ -148,8 +143,6 @@ Algorithm A0: WorkfrontSweep
 
 ```text
 Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
-输入: CSR 图 G, 权重 w(u,v)≥0; 起点 s, 终点 t
-输出: 问题式(1) 最优的 s→t 路径 P; 无路径时报告不可达
 
 1  d[s] ← 0
 2  parent[s] ← NIL
@@ -162,7 +155,8 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 9      F ← RelaxFrontier(G, d, parent, F) using workspace (mark, nextF, nbr)
 10 if F ≠ ∅ then error 超过传播轮数上限
 11 if d[t] = +∞ then return "不可达"
-12 return ReconstructPathImpl(parent, t)
+12 P ← ReconstructPathImpl(parent, t)
+13 return P
 ```
 
 | 操作（来源行） | 单次/单位成本 | 频次阶 | 小计 | span |
@@ -179,6 +173,7 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 |检查超限（A0-L10）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
 |检查不可达（A0-L11）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
 |调用 ReconstructPathImpl（A0-L12）|$O(\|V\|)$|至多1次|平均：未建立；最坏：$O(\|V\|)$|平均：未建立；最坏：$O(\|V\|)$|
+|返回路径（A0-L13）|$O(1)$|至多1次|平均：$O(1)$；最坏：$O(1)$|平均：同左；最坏：同左|
 |**A0整体复杂度（含子调用）**|—|—|平均：未建立；最坏：$O(\|V\|(\|V\|+\|E\|))$|平均：未建立；最坏：$O(\|V\|)$|
 
 ### 5.1 边松弛内核 RelaxFrontier（A1，被 A0-L9 调用；设备端）
@@ -216,8 +211,6 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 
 ```text
 Algorithm A1: RelaxFrontier(G, d, parent, F)   Called by: A0-L9
-输入: CSR 图 G（行偏移/列/权重）; 距离数组 d; 父指针 parent; 前沿表 F
-输出: 下轮前沿顶点表（已去重）、松弛后的距离 d 和父指针 parent
 
 1  mark ← (false)_{v ∈ V}; nextF ← ReserveVertexBuffer(|V|)
 2  for each u ∈ F in parallel do
@@ -266,8 +259,6 @@ Algorithm A1: RelaxFrontier(G, d, parent, F)   Called by: A0-L9
 
 ```text
 Algorithm A2: ReconstructPathImpl(parent, t)   Called by: A0-L12
-输入: 父指针数组 parent; 终点 t
-输出: 路径序列 P (s → … → t)
 
 1  P ← [t]
 2  u ← t
@@ -402,8 +393,8 @@ F外顶点距离未变，其出边不能改进d，剪枝无损；同轮重复入
 |---|---|---|
 | 初始化（A0-L1–6） | 轮界$R_{max}=3+1$，一次整数加法 | (0,0,1) |
 | 前沿循环（A0-L7–9） | 轮号递增3次；三边各一次FP64候选加法 | (3,0,3) |
-| 检查与回溯（A0-L10–12） | 无FP64、FP32或整数算术操作 | (0,0,0) |
-| 合计（A0-L1–12） | D求和3，F求和0，I求和4 | (3,0,4) |
+| 检查与回溯（A0-L10–13） | 无FP64、FP32或整数算术操作 | (0,0,0) |
+| 合计（A0-L1–13） | D求和3，F求和0，I求和4 | (3,0,4) |
 
 ### 6.1 RelaxFrontier（Algorithm A1）
 

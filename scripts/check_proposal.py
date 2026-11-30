@@ -619,6 +619,99 @@ def parse_complexity_table(
     return position, issues
 
 
+PSEUDOCODE_LABEL = re.compile(r"^[\w][\w \t-]*[：:]")
+PSEUDOCODE_NOTE = re.compile(r"(?:^|\s)(?:▷|//|#|(?:输入|输出|前提|约定|说明|Input|Output|Note)\s*[：:])", re.I)
+QUOTED_TEXT = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
+
+
+def pseudocode_header(
+    lines: list[str], algorithm: str, section: Section, fence_line: int,
+) -> tuple[int, list[str], list[Issue]]:
+    issues = []
+    code = []
+    start = skip_blank_lines(lines, 0)
+    index = start
+    signature = ""
+    if index < len(lines):
+        signature = lines[index].strip()
+        index += 1
+        while signature.count("(") > signature.count(")") and index < len(lines):
+            part = lines[index].strip()
+            if not lines[index][:1].isspace() or not part or PSEUDOCODE_LABEL.match(part):
+                break
+            signature += " " + part
+            index += 1
+    signature, caller_mark, caller = signature.partition("Called by:")
+    signature = signature.rstrip()
+    parameters = re.fullmatch(rf"Algorithm {algorithm}:\s*\w+\((.*)\)", QUOTED_TEXT.sub('""', signature))
+    depth = 0
+    if parameters:
+        for char in parameters[1]:
+            depth += (char == "(") - (char == ")")
+            if depth < 0:
+                break
+    if parameters and depth == 0 and not PSEUDOCODE_NOTE.search(parameters[1]):
+        code.append(signature)
+    else:
+        issues.append(Issue("PSEUDOCODE_HEADER", fence_line + 1 + start, f"expected Algorithm {algorithm}", section))
+
+    index = skip_blank_lines(lines, index)
+    if not caller_mark and index < len(lines) and lines[index].strip().startswith("Called by:"):
+        _, caller_mark, caller = lines[index].strip().partition("Called by:")
+        index += 1
+    if (caller_mark and not caller.strip()) or (not caller_mark and algorithm not in {"P0", "A0"}):
+        issues.append(Issue("PSEUDOCODE_HEADER", fence_line + index, "expected nonempty Called by", section))
+    elif caller_mark and re.search(r"[：:]", caller):
+        issues.append(Issue("PSEUDOCODE_HEADER", fence_line + index, "unexpected field after Called by", section))
+
+    return index, code, issues
+
+
+def pseudocode_structure(
+    lines: list[str], algorithm: str, section: Section, fence_line: int,
+) -> tuple[list[str], list[Issue]]:
+    """Only the signature and operations can establish that a variable is used."""
+    index, code, issues = pseudocode_header(lines, algorithm, section, fence_line)
+    operation_count = 0
+    open_groups = 0
+    previous = ""
+    for offset in range(index, len(lines)):
+        raw = lines[offset]
+        content = raw.strip()
+        if not content:
+            previous = ""
+            open_groups = 0
+            continue
+        number = re.fullmatch(r"([0-9]+)[ \t]+(.+)", content)
+        if number:
+            operation_count += 1
+            if number[1] != str(operation_count):
+                issues.append(Issue("PSEUDOCODE_NUMBER", fence_line + 1 + offset, f"expected {operation_count}", section))
+            content = number[2].strip()
+            open_groups = 0
+        line = fence_line + 1 + offset
+        syntax = QUOTED_TEXT.sub('""', content)
+        if number:
+            operation = re.match(r"(?:if|else|while|for|return|break|continue|error|assert)\b|[\w.]+\s*\(", syntax)
+            valid = operation or "←" in syntax
+        else:
+            operators = "←+-−*/×÷∪∩=≤≥≠·"
+            continuation = open_groups > 0 or previous.endswith(tuple(operators + ",")) or syntax[0] in operators
+            continuation = continuation or re.match(r"(?:and|or|for each)\b", syntax)
+            valid = raw[:1].isspace() and previous and continuation
+        if not valid or PSEUDOCODE_LABEL.match(syntax) or PSEUDOCODE_NOTE.search(syntax):
+            issues.append(Issue("PSEUDOCODE_CONTENT", line, "expected a pseudocode operation: " + content, section))
+            previous = ""
+            open_groups = 0
+            continue
+        code.append(content)
+        open_groups += sum(syntax.count(c) for c in "([{") - sum(syntax.count(c) for c in ")]}")
+        previous = syntax
+    if not 1 <= operation_count <= 30:
+        issues.append(Issue("PSEUDOCODE", fence_line, f"expected 1..30 operations, got {operation_count}", section))
+    return code, issues
+
+
 def algorithm_section_issues(
     segment: str,
     section: Section,
@@ -725,21 +818,10 @@ def algorithm_section_issues(
         issues.append(Issue("PSEUDOCODE", pseudocode_line, "missing text block", section))
         return issues
     body, position = pseudocode
+    code, structure_issues = pseudocode_structure(body, algorithm, section, pseudocode_line)
+    issues.extend(structure_issues)
     if require_pseudocode_symbols:
-        issues.extend(pseudocode_symbol_issues(declarations, body, section))
-    header = next((line.strip() for line in body if line.strip()), "")
-    if not header.startswith(f"Algorithm {algorithm}:"):
-        issues.append(Issue("PSEUDOCODE_HEADER", pseudocode_line + 1, f"expected Algorithm {algorithm}", section))
-    operation_count = sum(
-        re.match(r"^\s*\d+[ \t]+", line) is not None for line in body
-    )
-    if not 1 <= operation_count <= 30:
-        issues.append(Issue(
-            "PSEUDOCODE",
-            pseudocode_line,
-            f"expected 1..30 operations, got {operation_count}",
-            section,
-        ))
+        issues.extend(pseudocode_symbol_issues(declarations, code, section))
     position = skip_blank_lines(lines, position)
     if require_complexity:
         table_end, table_issues = parse_complexity_table(

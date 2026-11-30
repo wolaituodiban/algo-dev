@@ -54,8 +54,6 @@ flowchart TD
 
 ```text
 Algorithm P0: EvaluatePath(G,w,P)
-输入: 带权图G、边权w、候选路径P
-输出: 路径长度ℓ、C1判定u、无候选状态z
 
 1  z ← P=∅
 2  if z then
@@ -97,8 +95,6 @@ Algorithm P0: EvaluatePath(G,w,P)
 
 ```text
 Algorithm P1: HasDuplicatePrefix(P,i)   Called by: P0-L8、L9
-输入: 候选路径P、检查位置i
-输出: 当前顶点是否在前缀中出现d
 
 1  d ← false
 2  for j ← 0 to i-1 do
@@ -146,8 +142,6 @@ Algorithm A0
 
 ```text
 Algorithm A0: EvaluatePath(G,w,P)
-输入: 带权图G、边权w、候选路径P
-输出: 路径长度ℓ、C1判定u、无候选状态z
 Called by: 宿主入口
 
 1  z ← P=∅
@@ -205,8 +199,6 @@ Called by: 宿主入口
 
 ```text
 Algorithm A1: HasDuplicatePrefix(P,i)   Called by: A0-L8、L9
-输入: 候选路径P、检查位置i
-输出: 当前顶点是否在前缀中出现d
 
 1  d ← false
 2  for j ← 0 to i-1 do
