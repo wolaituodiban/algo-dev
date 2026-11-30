@@ -24,6 +24,7 @@ MIB = 1 << 20
 ALLOCATION_ERROR_EXIT_CODE = 3
 _CUDA_TRANSFER = "Tensor.to(cuda)"
 _CUDA_INPUT_OWNER = "CUDA input allocation"
+_WARP_TRANSFER = "Warp输入转移"
 _input_ledger = ContextVar("resource_input_ledger", default=None)
 _module_device = ContextVar("resource_module_device", default=None)
 
@@ -85,6 +86,20 @@ def cuda_input_allocation():
     if ledger is None:
         yield
         return
+    direct = "_direct" in ledger
+    mode = _torch_owner_mode(ledger) if not direct or sys.modules.get("torch") is not None else nullcontext()
+    try:
+        with mode:
+            yield
+    except RuntimeError as error:
+        native = _native_warp_allocation(error) if direct else None
+        if native:
+            ledger["_warp_owner_oom"] = error
+            ledger["warp_allocator_oom"] = native
+        raise
+
+
+def _torch_owner_mode(ledger):
     import torch
     from torch.overrides import TorchFunctionMode
 
@@ -102,8 +117,7 @@ def cuda_input_allocation():
                 ledger["_owner_oom"] = error
                 raise
 
-    with ObserveOwner():
-        yield
+    return ObserveOwner()
 
 
 def cuda_input_fields(argument, *fields):
@@ -122,17 +136,47 @@ def cuda_input_fields(argument, *fields):
     return decorate
 
 
-def prepare_cuda_inputs(factory, values, *, _ledger=None):
+def cuda_direct_allocations(factory):
+    """Observe synchronous CUDA allocations made by this case from input preparation onward."""
+    factory._cuda_direct_allocations = True
+    return factory
+
+
+def _upload_warp_input(source):
+    import warp as wp
+    device = wp.get_device("cuda:0")
+    if not source.device.is_cpu or not source.is_contiguous:
+        raise TypeError("expected a contiguous CPU Warp array for CUDA input transfer")
+    # Input preparation runs serially in a fresh client; restore its allocator before the algorithm.
+    with wp.ScopedAllocator(device, device.default_allocator):
+        dest = wp.empty(source.shape, dtype=source.dtype, device=device)
+    wp.copy(dest, source)
+    wp.synchronize_stream(wp.get_stream(device))
+    return dest
+
+
+def prepare_cuda_inputs(factory, values, *, _ledger=None, _initialize_torch=False):
     """Upload only the declared fields, keeping all other inputs as supplied by the factory."""
     spec = getattr(factory, "_cuda_input_fields", None)
     positions = getattr(factory, "_cuda_input_arguments", ())
     if spec is None and not positions:
         return values
-    import torch
-
     def upload(tensor):
+        warp = sys.modules.get("warp")
+        if warp is not None and isinstance(getattr(warp, "array", None), type) and isinstance(tensor, warp.array):
+            try:
+                return _upload_warp_input(tensor)
+            except RuntimeError as error:
+                native = _native_warp_allocation(error)
+                if _ledger is not None and native:
+                    _ledger["_warp_input_oom"] = error
+                    _ledger["warp_allocator_oom"] = native
+                raise
+        import torch
         if type(tensor) is not torch.Tensor or tensor.device.type != "cpu":
             raise TypeError("expected a CPU tensor for CUDA input transfer")
+        if _initialize_torch:
+            torch.cuda.init()
         try:
             return tensor.to("cuda:0")
         except torch.OutOfMemoryError as error:
@@ -297,9 +341,15 @@ class ResourceTouchstone:
         if type(result.exit_code) is not int or result.exit_code < 0:
             self._fail_trial("child has no normal process exit", cap, result)
         staged = hasattr(factory, "_cuda_input_fields") or hasattr(factory, "_cuda_input_arguments")
+        direct_inputs = getattr(factory, "_cuda_direct_allocations", False)
         input_oom = (percent == 95 and result.entry_calls == 0 and result.status == "allocation_error"
                      and (result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_INPUT_OWNER)
-                          or staged and result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_TRANSFER)))
+                          or staged and result.error == ErrorEvidence("torch.OutOfMemoryError", _CUDA_TRANSFER)
+                          or result.error is not None and (
+                              staged and result.error.stage == _WARP_TRANSFER
+                              or direct_inputs and result.error.stage == _CUDA_INPUT_OWNER)
+                          and result.error.exception_type == "builtins.RuntimeError" and result.error.code == 2
+                          and _WARP_DIRECT_OOM.fullmatch(result.error.native_diagnostic or "")))
         if type(result.entry_calls) is not int or (result.entry_calls != 1 and not input_oom):
             self._fail_trial("child must report exactly one entry dispatch", cap, result)
         return result, cap
@@ -340,7 +390,9 @@ def _matches_error(rule, error):
                 return False
         else:
             stages = condition.split("/")
-            if error.stage not in stages and not ("输入" in stages and error.stage in {_CUDA_TRANSFER, _CUDA_INPUT_OWNER}):
+            if error.stage not in stages and not ("输入" in stages and error.stage in {
+                _CUDA_TRANSFER, _CUDA_INPUT_OWNER, _WARP_TRANSFER,
+            }):
                 return False
     return True
 
@@ -469,13 +521,13 @@ _scan_sample = ContextVar("warp_scan_return_sample", default=None)
 _WARP_OOM = "Warp CUDA error 2: out of memory"
 _WARP_OOM_LINE = re.compile(re.escape(_WARP_OOM) + r"(?: \(in function ([\w:]+), [^()\r\n]+:\d+\))?")
 _WARP_SCAN_OOM = re.compile(re.escape(_WARP_OOM) + r" \(in function wp_alloc_device_async, [^()\r\n]+:\d+\)")
+_WARP_DIRECT_OOM = re.compile(re.escape(_WARP_OOM) + r" \(in function wp_alloc_device_default, [^()\r\n]+:\d+\)")
 
 
 def _native_warp_allocation(error):
     """Verify the actual allocator's null-pointer failure, including an explicitly chained wrapper."""
     context = sys.modules.get("warp._src.context")
-    allocator = getattr(context, "CudaMempoolAllocator", None)
-    if allocator is None or type(error) is not RuntimeError:
+    if context is None or type(error) is not RuntimeError:
         return None
     cause = error if error.__cause__ is None else error.__cause__
     if type(cause) is not RuntimeError or cause.__context__ is not None or cause.__cause__ is not None:
@@ -483,7 +535,11 @@ def _native_warp_allocation(error):
     frame = cause.__traceback__
     while frame and frame.tb_next:
         frame = frame.tb_next
-    if frame is None or frame.tb_frame.f_code is not allocator.allocate.__code__:
+    allocators = ((getattr(context, "CudaMempoolAllocator", None), _WARP_SCAN_OOM),
+                  (getattr(context, "CudaDefaultAllocator", None), _WARP_DIRECT_OOM))
+    signature = next((rx for cls, rx in allocators if cls is not None and frame is not None
+                      and frame.tb_frame.f_code is cls.allocate.__code__), None)
+    if signature is None:
         return None
     local = frame.tb_frame.f_locals
     if local.get("ptr", True):
@@ -491,7 +547,7 @@ def _native_warp_allocation(error):
     if str(cause) != f"Failed to allocate {local['size_in_bytes']} bytes on device '{local['self'].device}'":
         return None
     native = context.runtime.get_error_string().strip()
-    if _WARP_SCAN_OOM.fullmatch(native) and (cause is error or native in str(error)):
+    if signature.fullmatch(native) and (cause is error or native in str(error)):
         return native
     return None
 
@@ -534,10 +590,101 @@ def _watch_warp_scans(enabled, ledger):
         ledger.pop("_warp_scan_exception", None)
 
 
-def _observe_device(invoke, args, kwargs, cap_bytes, ledger, *, measure_torch=True):
-    """Measure the CUDA default pool and, when installed, PyTorch's native allocator on device zero."""
+class _DirectBytes:
+    """Track a CUDA pointer once even if it was reported by both runtime and driver callbacks."""
+    def __init__(self):
+        self.live = {}
+        self.current_bytes = self.peak_bytes = self.minimum_bytes = 0
+        self.error = None
+
+    def allocate(self, ptr, amount):
+        previous = self.live.get(ptr)
+        if previous is not None:
+            if amount != previous:
+                raise ValueError("nested CUDA allocation reported a different size")
+            return
+        self.live[ptr] = amount
+        self.current_bytes += amount
+        self.peak_bytes = max(self.peak_bytes, self.current_bytes)
+
+    def free(self, ptr):
+        self.current_bytes -= self.live.pop(ptr, 0)
+        self.minimum_bytes = min(self.minimum_bytes, self.current_bytes)
+
+    def reset_peak(self):
+        self.minimum_bytes = self.peak_bytes = self.current_bytes
+
+
+@contextmanager
+def track_cuda_direct():
+    """Observe successful cudaMalloc/cuMemAlloc_v2 and matching frees on the isolated visible GPU."""
+    from ctypes.util import find_library
+    from importlib.util import find_spec
+
+    class CallbackData(ctypes.Structure):
+        _fields_ = [("site", ctypes.c_int), ("name", ctypes.c_char_p), ("params", ctypes.c_void_p),
+                    ("result", ctypes.POINTER(ctypes.c_int))]
+
+    class AllocParams(ctypes.Structure):
+        _fields_ = [("pointer", ctypes.POINTER(ctypes.c_uint64)), ("size", ctypes.c_size_t)]
+
     try:
-        torch = import_module("torch") if measure_torch else None
+        binary = find_library("cupti")
+        if not binary:
+            package = find_spec("nvidia.cu13")
+            if package is None:
+                raise FileNotFoundError("nvidia.cu13")
+            binary = next(str(p) for root in package.submodule_search_locations
+                          for p in (Path(root) / "lib").glob("libcupti.so.*"))
+        lib = ctypes.CDLL(binary)
+    except (ImportError, OSError, StopIteration) as error:
+        raise RuntimeError("direct CUDA measurement requires the CUPTI library") from error
+
+    tracker = _DirectBytes()
+    callback_type = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint,
+                                     ctypes.POINTER(CallbackData))
+
+    @callback_type
+    def observe(_userdata, domain, cbid, data):
+        try:
+            call = data.contents
+            if call.site != 1 or call.result[0] != 0:
+                return
+            if (domain, cbid) in ((1, 243), (2, 20)):
+                p = ctypes.cast(call.params, ctypes.POINTER(AllocParams)).contents
+                tracker.allocate(p.pointer[0], p.size)
+            else:
+                tracker.free(ctypes.cast(call.params, ctypes.POINTER(ctypes.c_uint64))[0])
+        except Exception as error:
+            # A ctypes callback cannot propagate exceptions into the traced CUDA call.
+            tracker.error = error
+
+    def checked(code):
+        if code:
+            raise RuntimeError(f"CUPTI direct allocation tracing failed with status {code}")
+
+    subscriber = ctypes.c_void_p()
+    checked(lib.cuptiSubscribe(ctypes.byref(subscriber), observe, None))
+    try:
+        for domain, number, expected in ((1, 243, b"cuMemAlloc_v2"), (1, 245, b"cuMemFree_v2"),
+                                         (2, 20, b"cudaMalloc"), (2, 22, b"cudaFree")):
+            name = ctypes.c_char_p()
+            checked(lib.cuptiGetCallbackName(domain, number, ctypes.byref(name)))
+            if name.value.split(b"_v3020")[0] != expected:
+                raise RuntimeError(f"unexpected CUPTI callback {domain}/{number}: {name.value!r}")
+            checked(lib.cuptiEnableCallback(1, subscriber, domain, number))
+        yield tracker
+        if tracker.error:
+            raise RuntimeError("incomplete CUDA allocation trace") from tracker.error
+    finally:
+        checked(lib.cuptiUnsubscribe(subscriber))
+
+
+def _observe_device(invoke, args, kwargs, cap_bytes, ledger, *, measure_torch=True):
+    """Require contemporaneous evidence for the combined reserve in the isolated process."""
+    direct = ledger.get("_direct")
+    try:
+        torch = (sys.modules.get("torch") if direct else import_module("torch")) if measure_torch else None
     except ModuleNotFoundError as error:
         if error.name != "torch":
             raise
@@ -562,6 +709,11 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger, *, measure_torch=Tr
         driver.call("cuMemPoolGetAttribute", pool, current, ctypes.byref(value))
         pool_start = value.value
         torch_start = cuda.memory_reserved() if cuda else 0
+        if direct:
+            if torch_start > direct.current_bytes:
+                raise RuntimeError("CUDA trace began after Torch reserved device memory")
+            direct.reset_peak()
+        raw_start = direct.current_bytes if direct else torch_start
         scan_peak = 0
 
         def sample_scan_return():
@@ -569,11 +721,13 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger, *, measure_torch=Tr
             torch_bytes = cuda.memory_reserved(0) if cuda else 0
             pool_bytes = ctypes.c_uint64()
             driver.call("cuMemPoolGetAttribute", pool, current, ctypes.byref(pool_bytes))
-            combined = torch_bytes + pool_bytes.value
+            combined = (direct.current_bytes if direct else torch_bytes) + pool_bytes.value
             ledger["scan_returns"] = ledger.get("scan_returns", 0) + 1
             if combined > scan_peak or "scan_peak_bytes" not in ledger:
                 scan_peak = combined
                 ledger["scan_peak_bytes"] = {"torch": torch_bytes, "cuda_pool": pool_bytes.value}
+                if direct:
+                    ledger["scan_peak_bytes"]["nonpool"] = direct.current_bytes
 
         token = _scan_sample.set(sample_scan_return)
         try:
@@ -613,11 +767,18 @@ def _observe_device(invoke, args, kwargs, cap_bytes, ledger, *, measure_torch=Tr
         driver.call("cuMemPoolGetAttribute", pool, current, ctypes.byref(value))
         torch_end = cuda.memory_reserved() if cuda else 0
         torch_peak = cuda.max_memory_reserved() if cuda else 0
-        end = torch_end + value.value
-        peak = torch_peak + pool_peak
-        observed = max(pool_start + torch_start, end, pool_peak, torch_peak, scan_peak)
+        if direct and torch_peak > direct.peak_bytes:
+            raise RuntimeError("CUPTI did not observe all native Torch segments")
+        raw_peak = direct.peak_bytes if direct else torch_peak
+        raw_end = direct.current_bytes if direct else torch_end
+        floor = direct.minimum_bytes if direct else 0
+        end = raw_end + value.value
+        peak = raw_peak + pool_peak
+        observed = max(pool_start + raw_start, end, pool_peak + floor, raw_peak, scan_peak)
+        if direct:
+            ledger.update(direct_peak_bytes=raw_peak, direct_end_bytes=raw_end, cuda_pool_peak_bytes=pool_peak)
         if observed != peak:
-            raise RuntimeError("simultaneous reserve of CUDA pool and torch allocator cannot be established")
+            raise RuntimeError("simultaneous reserve of CUDA pool and nonpool allocations cannot be established")
         free, total = ctypes.c_size_t(), ctypes.c_size_t()
         driver.call("cuMemGetInfo_v2", ctypes.byref(free), ctypes.byref(total))
         ledger["headroom_bytes"] = cap_bytes - free.value - end
@@ -678,20 +839,34 @@ def _worker(request, *, physical=False):
         observer = _resolve(request["observer"])
         workload = observer is _observe_device and request["factory"] is not None
         runtime_scope = _warp_runtime_pool(ledger) if physical and workload else nullcontext()
-        with runtime_scope, _watch_warp_scans(workload, ledger):
+        with runtime_scope, _watch_warp_scans(workload, ledger), ExitStack() as measurement:
             entry = _resolve(request["entry"])
             factory = _resolve(request["factory"]) if request["factory"] else None
             warm_cuda_runtime(factory)
+            def begin_direct():
+                if workload and "_direct" not in ledger:
+                    tracker = measurement.enter_context(track_cuda_direct())
+                    ledger["_direct"] = tracker
+                    measurement.callback(ledger.pop, "_direct")
+
+            if getattr(factory, "_cuda_direct_allocations", False):
+                begin_direct()
             token = _input_ledger.set(ledger)
             try:
                 values = factory() if factory else tuple(request["args"])
             finally:
                 _input_ledger.reset(token)
             if hasattr(factory, "_cuda_input_fields") or hasattr(factory, "_cuda_input_arguments"):
-                import torch
-
-                torch.cuda.init()
-                values = prepare_cuda_inputs(factory, values, _ledger=ledger)
+                warp_type = getattr(sys.modules.get("warp"), "array", None)
+                if isinstance(warp_type, type):
+                    positions = getattr(factory, "_cuda_input_arguments", ())
+                    selected = [values[i] for i in positions]
+                    fields = getattr(factory, "_cuda_input_fields", None)
+                    if fields:
+                        selected.extend(getattr(values[fields[0]], name) for name in fields[1])
+                    if any(isinstance(t, warp_type) for t in selected):
+                        begin_direct()
+                values = prepare_cuda_inputs(factory, values, _ledger=ledger, _initialize_torch=True)
             if isinstance(values, dict):
                 args, kwargs = (), values
             elif isinstance(values, tuple):
@@ -703,8 +878,12 @@ def _worker(request, *, physical=False):
         result = ResourceResult(exit_code=0, status="success", entry_calls=entry_calls, peak_bytes=peak)
     except Exception as error:
         transfer_oom = ledger.pop("_transfer_oom", None) is error
+        warp_transfer_oom = ledger.pop("_warp_input_oom", None) is error
+        warp_owner_oom = ledger.pop("_warp_owner_oom", None) is error
         owner_oom = ledger.pop("_owner_oom", None) is error
-        allocation = ledger.pop("_target_allocation_error", None) is error or transfer_oom or owner_oom
+        allocation = ledger.pop("_target_allocation_error", None) is error or any((
+            transfer_oom, warp_transfer_oom, owner_oom, warp_owner_oom,
+        ))
         code = ALLOCATION_ERROR_EXIT_CODE if allocation else 2
         evidence = ErrorEvidence(
             exception_type=_qualified_error(error), stage=getattr(error, "stage", ledger.get("allocation_stage", "observer")),
@@ -716,6 +895,10 @@ def _worker(request, *, physical=False):
             evidence = ErrorEvidence(_qualified_error(error), "Warp CUDA", 2)
         if transfer_oom:
             evidence = ErrorEvidence(_qualified_error(error), _CUDA_TRANSFER, chain=_error_chain(error))
+        if warp_transfer_oom:
+            evidence = ErrorEvidence(_qualified_error(error), _WARP_TRANSFER, 2, _error_chain(error))
+        if warp_owner_oom:
+            evidence = ErrorEvidence(_qualified_error(error), _CUDA_INPUT_OWNER, 2, _error_chain(error))
         if owner_oom:
             evidence = ErrorEvidence(_qualified_error(error), _CUDA_INPUT_OWNER, chain=_error_chain(error))
         result = ResourceResult(
@@ -834,12 +1017,18 @@ class _CudaSession:
                 if child.stderr.strip() or diagnostic is not None:
                     line = child.stderr.strip()
                     warp_oom = _WARP_OOM_LINE.fullmatch(line)
+                    warp_input = (result.entry_calls == 0 and result.error is not None
+                                  and result.error.stage in {_WARP_TRANSFER, _CUDA_INPUT_OWNER}
+                                  and "warp_allocator_oom" in ledger and _WARP_DIRECT_OOM.fullmatch(line))
+                    expected_stage = (result.error.stage if warp_input else
+                                      ("Warp CUDA" if reported is not None else "Warp分配"))
                     confirmed = (
-                        warp_oom and diagnostic == line and (reported is not None or _WARP_SCAN_OOM.fullmatch(line))
+                        warp_oom and diagnostic == line
+                        and (reported is not None or _WARP_SCAN_OOM.fullmatch(line) or _WARP_DIRECT_OOM.fullmatch(line))
                         and result.exit_code == ALLOCATION_ERROR_EXIT_CODE and result.status == "allocation_error"
-                        and result.entry_calls == 1 and result.error is not None
+                        and (result.entry_calls == 1 or warp_input) and result.error is not None
                         and (result.error.exception_type, result.error.stage, result.error.code)
-                        == ("builtins.RuntimeError", "Warp CUDA" if reported is not None else "Warp分配", 2)
+                        == ("builtins.RuntimeError", expected_stage, 2)
                         and ("warp_allocator_oom" in ledger or diagnostic == result.raw_stderr.strip())
                     )
                     details = "\n".join(filter(None, (result.raw_stderr, child.stderr)))

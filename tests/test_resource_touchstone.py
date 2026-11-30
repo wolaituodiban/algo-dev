@@ -465,12 +465,88 @@ def test_typed_error_has_to_match_stage_and_cuda_code():
     assert not helper._matches_error(rule, replace(error, code=700))
 
 
+def test_direct_cuda_tracks_live_pointers_not_sum_of_requests():
+    raw = helper._DirectBytes()
+    raw.allocate(16, 1024)
+    raw.allocate(16, 1024)  # runtime and driver callbacks for the same block
+    raw.allocate(32, 256)
+    assert (raw.current_bytes, raw.peak_bytes) == (1280, 1280)
+    raw.free(16)
+    raw.free(16)
+    raw.reset_peak()
+    raw.allocate(16, 32)  # the driver reused the address
+    assert (raw.minimum_bytes, raw.current_bytes, raw.peak_bytes) == (256, 288, 288)
+    with pytest.raises(ValueError, match="different size"):
+        raw.allocate(16, 64)
+
+
+@pytest.mark.parametrize("torch_loaded", [True, False])
+def test_direct_warp_owner_attribution_is_independent_of_torch_import(monkeypatch, torch_loaded):
+    from contextlib import nullcontext
+
+    marker = RuntimeError("device allocator failed")
+    mode_calls = []
+    def mode(ledger):
+        mode_calls.append(ledger)
+        return nullcontext()
+
+    monkeypatch.setitem(sys.modules, "torch", object() if torch_loaded else None)
+    monkeypatch.setattr(helper, "_torch_owner_mode", mode)
+    monkeypatch.setattr(helper, "_native_warp_allocation", lambda exc: "native diagnostic" if exc is marker else None)
+    ledger = {"_direct": helper._DirectBytes()}
+    token = helper._input_ledger.set(ledger)
+    try:
+        with pytest.raises(RuntimeError) as caught, helper.cuda_input_allocation():
+            raise marker
+        assert caught.value is ledger["_warp_owner_oom"] is marker
+        assert ledger["warp_allocator_oom"] == "native diagnostic"
+        assert mode_calls == ([ledger] if torch_loaded else [])
+    finally:
+        helper._input_ledger.reset(token)
+
+
+def test_marked_warp_arguments_do_not_import_torch_or_move_unmarked_values(monkeypatch):
+    class Array:
+        pass
+
+    @helper.cuda_input_arguments(0)
+    def factory():
+        first, second = Array(), Array()
+        return first, second
+
+    args = factory()
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(array=Array))
+    monkeypatch.setattr(helper, "_upload_warp_input", lambda source: ("cuda", source))
+    assert helper.prepare_cuda_inputs(factory, args) == (("cuda", args[0]), args[1])
+
+
+def test_warp_input_transfer_requires_proven_native_oom(monkeypatch):
+    class Array:
+        pass
+
+    @helper.cuda_input_arguments(0)
+    def factory():
+        return (Array(),)
+
+    def fail(source):
+        raise RuntimeError("copy failed")
+
+    monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(array=Array))
+    monkeypatch.setattr(helper, "_upload_warp_input", fail)
+    ledger = {}
+    with pytest.raises(RuntimeError, match="copy failed"):
+        helper.prepare_cuda_inputs(factory, factory(), _ledger=ledger)
+    assert ledger == {}
+
+
 @pytest.mark.parametrize("reserves, exact", [
     ([(2, 32), (2, 32)], True),
     ([(2, 0), (0, 32)], False),
     ([], False),
 ])
-def test_scan_samples_witness_only_simultaneous_reserves(monkeypatch, reserves, exact):
+@pytest.mark.parametrize("track_direct", [False, True])
+def test_scan_samples_witness_only_simultaneous_reserves(monkeypatch, reserves, exact, track_direct):
     current = [0, 0]
     cuda = SimpleNamespace(init=lambda: None, synchronize=lambda: None, reset_peak_memory_stats=lambda: None,
                            get_allocator_backend=lambda: "native", memory_reserved=lambda device=0: current[0] * MIB,
@@ -488,25 +564,41 @@ def test_scan_samples_witness_only_simultaneous_reserves(monkeypatch, reserves, 
 
     monkeypatch.setattr(helper, "_Driver", Driver)
 
-    def scan(pair):
+    raw = helper._DirectBytes()
+    if track_direct:
+        raw.allocate(1, MIB)  # independent cuMemAlloc, live for the full trial
+
+    def set_reserves(pair):
+        if track_direct and pair[0] != current[0]:
+            if current[0]:
+                raw.free(2)
+            if pair[0]:
+                raw.allocate(2, pair[0] * MIB)  # Torch's native segment also appears in CUPTI
         current[:] = pair
+
+    def scan(pair):
+        set_reserves(pair)
         return pair
 
     utils = SimpleNamespace(array_scan=scan)
     monkeypatch.setitem(sys.modules, "warp", SimpleNamespace(utils=utils))
-    ledger = {}
+    ledger = {"_direct": raw} if track_direct else {}
     with helper._watch_warp_scans(True, ledger):
         imported_scan = utils.array_scan
 
         def workload():
             for pair in reserves:
                 assert imported_scan(pair) is pair
-            current[:] = (2, 0)
+            set_reserves((2, 0))
 
         if exact:
-            assert helper._observe_device(workload, (), {}, 1024 * MIB, ledger) == 34 * MIB
-            assert ledger["headroom_bytes"] == 134 * MIB
-            assert ledger["scan_peak_bytes"] == {"torch": 2 * MIB, "cuda_pool": 32 * MIB}
+            extra = int(track_direct) * MIB
+            assert helper._observe_device(workload, (), {}, 1024 * MIB, ledger) == 34 * MIB + extra
+            assert ledger["headroom_bytes"] == 134 * MIB - extra
+            expected = {"torch": 2 * MIB, "cuda_pool": 32 * MIB}
+            if track_direct:
+                expected["nonpool"] = 3 * MIB
+            assert ledger["scan_peak_bytes"] == expected
         else:
             with pytest.raises(RuntimeError, match="simultaneous reserve"):
                 helper._observe_device(workload, (), {}, 1024 * MIB, ledger)
