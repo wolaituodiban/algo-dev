@@ -1,6 +1,6 @@
 from examples.solver.relax_frontier import relax_frontier, relax_frontier_budget
 from examples.tests.resource_touchstone import ResourceTouchstone
-from examples.tests.solver import EMPTY_CSR, THREE_VERTEX_CSR
+from examples.tests.solver import EMPTY_CSR, RELAX_FRONTIER_CSR
 
 
 def minimum_inputs():
@@ -8,7 +8,7 @@ def minimum_inputs():
 
 
 def target_inputs():
-    return THREE_VERTEX_CSR, [0.0, float("inf"), float("inf")], [None, None, None], [0]
+    return RELAX_FRONTIER_CSR, [0.0, float("inf"), float("inf")], [None, None, None], [0]
 
 
 def compute_counts():

@@ -14,6 +14,7 @@ Frontier = Sequence[int]
 class RelaxFrontierResult:
     distance: VertexDistances
     parent: ParentPointers
+    frontier: list[int]
 
 
 @typechecked
@@ -23,13 +24,33 @@ def relax_frontier(
     parent: ParentPointers,
     frontier: Frontier,
 ) -> RelaxFrontierResult:
-    """A1 RelaxFrontier 接口样例。
+    """A1 RelaxFrontier：松弛当前前沿的全部出边。
 
-    输入：graph 为 CSR 图，distance、parent 和 frontier 为当前状态。
-    输出：RelaxFrontierResult 的 distance 和 parent 字段。
-    主要逻辑：接口占位，未执行松弛，当前原样返回输入状态。
+    输入：graph 为 packed CSR 图；distance、parent 和 frontier 为当前状态。
+    输出：更新后的 distance、parent，以及按顶点编号升序排列的 frontier。
+    主要逻辑：仅在候选距离严格减小时更新记录并标记邻点，同距保持原记录；
+    最后压缩标记，得到确定顺序且不含重复顶点的下一轮前沿。
     """
-    return RelaxFrontierResult(distance=distance, parent=parent)
+    vertices, _ = _csr_shape(graph)
+    if len(distance) != vertices or len(parent) != vertices:
+        raise ValueError("distance and parent must have one slot per CSR vertex")
+
+    mark = [False] * vertices
+    column_start = vertices + 1
+    weight_start = column_start + graph[vertices]
+    for u in frontier:
+        for edge_index in range(graph[u], graph[u + 1]):
+            v = graph[column_start + edge_index]
+            weight = graph[weight_start + edge_index]
+            candidate = distance[u] + weight
+            old_distance = distance[v]
+            if candidate < old_distance:
+                distance[v] = candidate
+                parent[v] = u
+                mark[v] = True
+
+    next_frontier = [v for v in range(vertices) if mark[v]]
+    return RelaxFrontierResult(distance=distance, parent=parent, frontier=next_frontier)
 
 
 def _csr_shape(graph: CSRGraph) -> tuple[int, int]:

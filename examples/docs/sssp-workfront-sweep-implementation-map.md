@@ -40,6 +40,7 @@ dataclass：`../solver/relax_frontier.py::RelaxFrontierResult`
 | 输入 | 前沿 | `frontier` |
 | 输出 | 距离 | `distance` |
 | 输出 | 父指针 | `parent` |
+| 输出 | 下轮前沿 | `frontier` |
 
 | 试金石 | 单元测试 |
 |---|---|

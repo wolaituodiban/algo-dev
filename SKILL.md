@@ -48,9 +48,9 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 |---|---|
 | S1 问题形式化 | `references/stage1-formalization.md` 工作流程、详细规范 §3 |
 | S2 验证器方案 | `references/stage-proposal.md` §1、§6 |
-| S3 验证器实现 | `references/stage-implementation.md` 工作流程、详细规范 §8 |
+| S3 验证器实现 | `references/stage-implementation.md` 工作流程 §8 |
 | S4 求解器方案 | `references/stage-proposal.md` §1、§6 |
-| S5 求解器实现 | `references/stage-implementation.md` 工作流程、详细规范 §7～§8 |
+| S5 求解器实现 | `references/stage-implementation.md` 工作流程 §8 |
 
 任一阶段门槛不过 → 停，按触发阶段的回退规范处理，不边补上游边做本阶段。
 
@@ -76,7 +76,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 |---|---|
 | S1 | `references/stage1-formalization.md` 详细规范 §3 |
 | S2/S4 | `references/stage-proposal.md` §9 |
-| S3/S5 | `references/stage-implementation.md` 详细规范 §9 |
+| S3/S5 | `references/stage-implementation.md` 工作流程 §9 |
 
 ## 公共纪律（全阶段适用）
 
@@ -87,9 +87,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
   `<测试路径>` 调用；禁止附加任何 CLI 开关。顶层 pytest 进程不得接受
   AI、shell 或调用方注入的可改变测试行为的环境变量；测试行为只能由代码、
   项目配置与测试输入决定，设备等运行条件由代码或项目配置自动判定。
-  方案规定的 CUDA 资源测试仅可由受信任父测试程序向隔离子进程注入必要
-  环境变量，细则见 `references/stage-implementation.md` §8；不得借此配置
-  顶层 pytest 的运行行为。
+  CUDA 资源测试的环境注入例外见 `references/stage-implementation.md` §8。
 - **封闭系统**：各产出物的数量与章节以对应阶段规范
   （`references/stage-*`）为封闭清单；每章节允许的块与符号来源以
   对应规范（`references/stage-proposal.md`）为封闭清单——清单之外的
@@ -128,9 +126,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 ## 阅读路由（分阶段必读清单）
 
-附件读取模式 = **阶段独立必读**（公共纪律「附件阶段独立必读」）：
-SKILL.md（本文件）被调用即读；进入某阶段开工前，读完该阶段清单的
-**每一份**文件——清单自足，不依赖任何更早阶段的清单。
+附件读取模式见公共纪律「附件阶段独立必读」；SKILL.md（本文件）被调用即读。
 
 **触发才读**：`references/shared-g-ops.md` 不绑定任何阶段——用户
 指定盲探或冷读评审时、S3/S5 首次下发实现任务书前、需要轮次命名/

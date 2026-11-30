@@ -3,10 +3,12 @@ from dataclasses import dataclass
 
 from typeguard import typechecked
 
-from .relax_frontier import _csr_shape, _frontier_reserve
+from .reconstruct_path import reconstruct_path_impl
+from .relax_frontier import _csr_shape, _frontier_reserve, relax_frontier
 
 
 CSRGraph = Sequence[int | float]
+UNREACHED = float("inf")  # WorkfrontSweep: 不可达标签
 
 
 class CSRWithFrontiers(tuple):
@@ -31,13 +33,40 @@ def workfront_sweep(
     source: int,
     target: int,
 ) -> WorkfrontSweepResult:
-    """A0 WorkfrontSweep 接口样例。
+    """A0 WorkfrontSweep：按改进前沿迭代求解单源最短路径。
 
-    输入：graph 为 CSR 图，source 和 target 为起终点。
-    输出：WorkfrontSweepResult.path 为最短路径或不可达状态。
-    主要逻辑：接口占位，未实现方案计算，当前路径字段为 None。
+    输入：graph 为 packed CSR 图，source 和 target 为合法顶点编号。
+    输出：WorkfrontSweepResult.path 为最短路径；target 不可达时为 None。
+    主要逻辑：初始化距离与父指针，以 |V|+1 为轮界反复调用 A1 并消费其
+    返回的下一轮前沿；前沿耗尽后，对可达终点调用 A2 回溯路径。
     """
-    return WorkfrontSweepResult(path=None)
+    vertices, _ = _csr_shape(graph)
+    if not (0 <= source < vertices and 0 <= target < vertices):
+        raise ValueError("source and target must be CSR vertex indices")
+
+    distance = [0.0] * vertices
+    parent = [None] * vertices
+    distance[source] = 0.0
+    parent[source] = None
+    for vertex in range(vertices):
+        if vertex != source:
+            distance[vertex] = UNREACHED
+
+    frontier = [source]
+    maximum_rounds = vertices + 1
+    rounds = 0
+    while frontier and rounds < maximum_rounds:
+        rounds += 1
+        result = relax_frontier(graph, distance, parent, frontier)
+        distance = result.distance
+        parent = result.parent
+        frontier = result.frontier
+
+    if frontier:
+        raise RuntimeError("frontier propagation exceeded the |V| + 1 round limit")
+    if distance[target] == UNREACHED:
+        return WorkfrontSweepResult(path=None)
+    return WorkfrontSweepResult(path=reconstruct_path_impl(parent, target).path)
 
 
 def workfront_sweep_budget(

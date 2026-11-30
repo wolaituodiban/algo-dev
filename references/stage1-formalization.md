@@ -142,7 +142,7 @@
 
 任何一条"否" → 回到散文继续挖，形式化还没完成。
 下游回退到 S1 的触发与恢复路径由触发阶段规范定义：S2/S4 见
-`stage-proposal.md` §9，S3/S5 见 `stage-implementation.md` 详细规范 §9。
+`stage-proposal.md` §9，S3/S5 见 `stage-implementation.md` 工作流程 §9。
 
 ### 4. 算法无关性（本技能的立身之本）
 
