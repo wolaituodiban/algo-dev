@@ -22,7 +22,7 @@ structure Decision (D : Given) where
 
 end SecondProblem
 """,
-    "Derived.lean": """import Constraints
+    "Derived.lean": """import Decision
 
 namespace SecondProblem
 
@@ -39,7 +39,8 @@ def Feasible {D : Given} (X : Decision D) : Prop :=
 
 end SecondProblem
 """,
-    "Objective.lean": """import Derived
+    "Objective.lean": """import Constraints
+import Derived
 
 namespace SecondProblem
 

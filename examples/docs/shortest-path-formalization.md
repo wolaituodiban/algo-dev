@@ -62,21 +62,21 @@ $$L(D, head :: []) = 0. \tag{12}$$
 
 $$L(D, u :: v :: vs) = w(D, u, v) + L(D, v :: vs). \tag{13}$$
 
-$$Feasible(X) ⇔ C1(X) \land C2(X). \tag{14}$$
-
 ### 3.4 约束
 
-$$Adjacent(D, []) ⇔ \bot. \tag{15}$$
+$$Adjacent(D, []) ⇔ \bot. \tag{14}$$
 
-$$Adjacent(D, head :: []). \tag{16}$$
+$$Adjacent(D, head :: []). \tag{15}$$
 
-$$Adjacent(D, u :: v :: vs) ⇔ E(D, u, v) \land Adjacent(D, v :: vs). \tag{17}$$
+$$Adjacent(D, u :: v :: vs) ⇔ E(D, u, v) \land Adjacent(D, v :: vs). \tag{16}$$
 
-$$C1(X) ⇔ Nodup(P(X)). \tag{18}$$
+$$C1(X) ⇔ Nodup(P(X)). \tag{17}$$
 
-$$C2(X) ⇔ head?(P(X)) = some(s(D)) \land getLast?(P(X)) = some(t(D)) \land Adjacent(D, P(X)). \tag{19}$$
+$$C2(X) ⇔ head?(P(X)) = some(s(D)) \land getLast?(P(X)) = some(t(D)) \land Adjacent(D, P(X)). \tag{18}$$
 
 ### 3.5 优化目标
+
+$$Feasible(X) ⇔ C1(X) \land C2(X). \tag{19}$$
 
 $$Optimal(D, X) ⇔ Feasible(X) \land \forall Y : Decision_{D},\ Feasible(Y) \implies L(D, P(X)) \leq L(D, P(Y)). \tag{20}$$
 

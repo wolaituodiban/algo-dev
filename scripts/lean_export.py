@@ -13,7 +13,7 @@ else:
 
 
 CATEGORIES = ("Given", "Decision", "Derived", "Constraints", "Objective")
-SEMANTIC_FILES = ("Given", "Decision", "Constraints", "Derived", "Objective")
+SEMANTIC_FILES = ("Given", "Decision", "Derived", "Constraints", "Objective")
 SUPPORT_DIR = Path(__file__).resolve().parent.parent
 
 
