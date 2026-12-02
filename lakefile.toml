@@ -1,0 +1,8 @@
+name = "algo-dev-formalization"
+defaultTargets = []
+
+[[require]]
+name = "LeanTeX"
+scope = "kmill"
+git = "https://github.com/kmill/LeanTeX"
+rev = "d66db4582b6cb4d9fa0b6309168103a248a5fd46"

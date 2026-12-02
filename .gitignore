@@ -1,4 +1,6 @@
 tmp/
 .venv/
+.lake/
+.elan/
 *.log
 __pycache__/

@@ -1,0 +1,15 @@
+{"version": "1.1.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/kmill/LeanTeX",
+   "type": "git",
+   "subDir": null,
+   "scope": "kmill",
+   "rev": "d66db4582b6cb4d9fa0b6309168103a248a5fd46",
+   "name": "LeanTeX",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "d66db4582b6cb4d9fa0b6309168103a248a5fd46",
+   "inherited": false,
+   "configFile": "lakefile.lean"}],
+ "name": "«algo-dev-formalization»",
+ "lakeDir": ".lake"}

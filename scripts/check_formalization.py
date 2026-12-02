@@ -1,4 +1,4 @@
-"""Check the closed structure of a problem-formalization Markdown document."""
+"""Regenerate Lean-backed problem formalizations and check their structure."""
 
 import argparse
 from pathlib import Path
@@ -6,13 +6,15 @@ import re
 import sys
 
 if __package__:
+    from .lean_export import ExportError, export_formalization
     from .check_proposal import (
-        MATH_SPAN, chapters, document_line_length_errors, normalize_pseudocode_text, split_sections, table_cells,
+        chapters, document_line_length_errors, normalize_pseudocode_text, split_sections, table_cells,
         valid_preamble, variable_symbol_parts,
     )
 else:
+    from lean_export import ExportError, export_formalization
     from check_proposal import (
-        MATH_SPAN, chapters, document_line_length_errors, normalize_pseudocode_text, split_sections, table_cells,
+        chapters, document_line_length_errors, normalize_pseudocode_text, split_sections, table_cells,
         valid_preamble, variable_symbol_parts,
     )
 
@@ -25,6 +27,17 @@ REQUIRED_CHAPTERS = (
 )
 GLOSSARY_HEADER = ["术语", "符号", "精确含义"]
 LATEX_SPACING = re.compile(r"\\[ \t]+")
+LEAN_SOURCE_LINE = re.compile(r"^\*\*Lean 语义源\*\*：`([^`]+)`", re.MULTILINE)
+LEAN_SOURCE = re.compile(
+    r"\A# [^\r\n]+\r?\n\r?\n\*\*Lean 语义源\*\*：`([^`]+)`[^\r\n]*(?:\r?\n|$)"
+)
+CATEGORY_TITLES = (
+    ("Given", "3.1 给定"),
+    ("Decision", "3.2 决策变量"),
+    ("Derived", "3.3 辅助定义"),
+    ("Constraints", "3.4 约束"),
+    ("Objective", "3.5 优化目标"),
+)
 
 
 def check_chapters(path, ordered):
@@ -130,35 +143,112 @@ def compact_math_whitespace(value):
     return re.sub(r"\s+", separator, value)
 
 
-def symbol_pattern(normalized):
-    base, opening, _ = normalized.partition("(")
-    is_call = bool(opening and base and normalized.endswith(")"))
-    stem = base if is_call else normalized
-    left = r"(?<![^\W\d])" if stem[:1].isalnum() or stem.startswith("_") else ""
-    if is_call:
-        subscript = r"(?:_[\w]+)?" if "_" not in base else ""
-        return f"{left}{re.escape(base)}{subscript}\\s*\\("
-    right = r"(?![\w])" if normalized[-1:].isalnum() or normalized.endswith("_") else ""
-    return f"{left}{re.escape(normalized)}{right}"
+def lean_source(path, text):
+    match = LEAN_SOURCE.search(text)
+    if match is None:
+        return None
+    source = Path(match.group(1))
+    return source if source.is_absolute() else path.parent / source
+
+
+def regenerated_chapter(formulas):
+    lines = []
+    number = 1
+    for category, title in CATEGORY_TITLES:
+        lines.extend((f"### {title}", ""))
+        for actual_category, formula in formulas:
+            if actual_category != category:
+                continue
+            lines.extend((f"$${formula}. \\tag{{{number}}}$$", ""))
+            number += 1
+    return lines
+
+
+def regenerate_lean_chapter(path, text, ordered):
+    source = lean_source(path, text)
+    if source is None or [section.title for section in ordered] != list(REQUIRED_CHAPTERS):
+        return text, None
+    symbols, formulas = export_formalization(source)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(newline)
+    trailing_newline = lines[-1] == ""
+    if trailing_newline:
+        lines.pop()
+    start = ordered[2].line
+    end = ordered[3].line - 1
+    updated_lines = lines[:start] + [""] + regenerated_chapter(formulas) + lines[end:]
+    updated = newline.join(updated_lines) + (newline if trailing_newline else "")
+    if updated != text:
+        path.write_text(updated, encoding="utf-8", newline="")
+    return updated, symbols
+
+
+def normalized_symbol(symbol):
+    return normalize_pseudocode_text(compact_math_whitespace(symbol))
+
+
+def check_lean_symbols(path, entries, exported):
+    status = 0
+    exported_parts = [
+        (source, normalized_symbol(part))
+        for source in exported
+        for part in variable_symbol_parts(LATEX_SPACING.sub(" ", source))
+    ]
+    exported_normalized = [part for _, part in exported_parts]
+    declared = []
+    seen = set()
+    for line_number, _, symbols in entries:
+        for symbol in symbols:
+            normalized = normalized_symbol(symbol)
+            declared.append(normalized)
+            if normalized in seen:
+                print(f"SYMBOL {path}: line {line_number}: duplicate symbol: {symbol}")
+                status = 1
+            seen.add(normalized)
+            if normalized not in exported_normalized:
+                print(f"SYMBOL {path}: line {line_number}: not declared in Lean: {symbol}")
+                status = 1
+    seen = set()
+    for source, normalized in exported_parts:
+        if normalized in seen:
+            print(f"SYMBOL {path}: duplicate Lean export: {source}")
+            status = 1
+        seen.add(normalized)
+        if normalized not in declared:
+            print(f"SYMBOL {path}: missing from chapter 2: {source}")
+            status = 1
+    return status
 
 
 def check_file(path):
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", newline="")
         root = split_sections(text)
     except (OSError, UnicodeError) as error:
         print(f"ERROR {path}: {error}")
         return 2
+    ordered = chapters(root)
+    lines = text.splitlines()
+    preamble_end = ordered[0].line - 1 if ordered else len(lines)
+    preamble = "\n".join(line for line in lines[:preamble_end] if not LEAN_SOURCE_LINE.match(line))
+    if not valid_preamble(preamble):
+        print(f"PREAMBLE {path}: only the document title is allowed before chapter 1")
+        return 1
+    if len(LEAN_SOURCE_LINE.findall(text)) != 1 or lean_source(path, text) is None:
+        print(f"LEAN_SOURCE {path}: expected exactly one declaration immediately after the title")
+        return 1
+    try:
+        text, exported_symbols = regenerate_lean_chapter(path, text, ordered)
+    except (ExportError, OSError, UnicodeError, ValueError) as error:
+        print(f"LEAN_EXPORT {path}: {error}")
+        return 2
+    root = split_sections(text)
+    ordered = chapters(root)
     line_errors = document_line_length_errors(path, text)
     for error in line_errors:
         print(error)
-    ordered = chapters(root)
     status = max(1 if line_errors else 0, check_chapters(path, ordered))
     lines = text.splitlines()
-    preamble_end = ordered[0].line - 1 if ordered else len(lines)
-    if not valid_preamble("\n".join(lines[:preamble_end])):
-        print(f"PREAMBLE {path}: only the document title is allowed before chapter 1")
-        status = 1
     if [section.title for section in ordered] == list(REQUIRED_CHAPTERS):
         glossary_status, entries = check_glossary(
             path,
@@ -167,20 +257,7 @@ def check_file(path):
             ordered[2].line,
         )
         status = max(status, glossary_status)
-        formalization = "\n".join(lines[ordered[2].line:ordered[3].line - 1])
-        normalized_source = LATEX_SPACING.sub(" ", formalization)
-        compact_math = MATH_SPAN.sub(lambda match: compact_math_whitespace(match.group()), normalized_source)
-        normalized_formalization = normalize_pseudocode_text(compact_math)
-        for line_number, term, symbols in entries:
-            if term not in formalization:
-                print(f"TERM {path}: line {line_number}: not referenced in chapter 3: {term}")
-                status = 1
-            for symbol in symbols:
-                normalized = normalize_pseudocode_text(compact_math_whitespace(symbol))
-                pattern = symbol_pattern(normalized)
-                if re.search(pattern, normalized_formalization) is None:
-                    print(f"SYMBOL {path}: line {line_number}: not referenced in chapter 3: {symbol}")
-                    status = 1
+        status = max(status, check_lean_symbols(path, entries, exported_symbols))
     if status == 0:
         print(f"OK {path}")
     return status
