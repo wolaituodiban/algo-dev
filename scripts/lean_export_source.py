@@ -176,9 +176,9 @@ def formatFormula (formula : String) : String :=
   else
     "\\begin{gathered}\n" ++ "\n".intercalate cleaned ++ "\n\\end{gathered}"
 
-def formulaLine (category formula : String) : String :=
+def formulaLine (category symbol formula : String) : String :=
   let encoded := formatFormula formula |>.replace "\n" "⏎"
-  s!"FORMULA\t{category}\t{encoded}"
+  s!"FORMULA\t{category}\t{symbol}\t{encoded}"
 
 end GenericExport
 
@@ -195,7 +195,13 @@ elab "#export_formalization" : command => do
         else
           renderDefinition declaration.name
       symbols := symbols ++ declared
-      formulas := formulas ++ rendered.map (formulaLine declaration.category)
+      if declared.size == rendered.size then
+        formulas := formulas ++ (rendered.zip declared).map (fun (formula, symbol) =>
+          formulaLine declaration.category symbol formula)
+      else if declared.size == 1 then
+        formulas := formulas ++ rendered.map (formulaLine declaration.category declared[0]!)
+      else
+        throwError "Cannot associate formulas with declaration: {declaration.name}"
     if symbols.toList.length != symbols.toList.eraseDups.length then
       throwError "Duplicate exported symbols"
     return #["SYMBOLS\t" ++ "\t".intercalate symbols.toList] ++ formulas

@@ -9,8 +9,7 @@ import pytest
 from scripts import check_formalization as checker
 
 
-ROOT = Path(__file__).resolve().parents[1]
-VALID_DOCUMENT = """# 《示例》问题形式化
+VALID_DOCUMENT = r"""# 《示例》问题形式化
 
 **Lean 语义源**：`formalization/`
 
@@ -18,55 +17,74 @@ VALID_DOCUMENT = """# 《示例》问题形式化
 
 背景。
 
-## 2. 术语与符号表
+## 2. 形式化
 
-| 术语 | 符号 | 精确含义 |
-|---|---|---|
-| 通行网络 | $G$ | 带权图 |
-| 路径 | $P$ | 顶点序列 |
+### 2.1 给定
 
-## 3. 形式化
+**通行网络** $G$
+精确含义：带权图。
 
-### 3.1 给定
+$$G. \tag{1}$$
 
-$$G. \\tag{1}$$
+### 2.2 决策变量
 
-### 3.2 决策变量
+**路径** $P$
+精确含义：顶点序列。
 
-$$P. \\tag{2}$$
+$$P. \tag{2}$$
 
-### 3.3 辅助定义
+### 2.3 辅助定义
 
-$$P. \\tag{3}$$
+**路径长度** $L$
+精确含义：相邻边权之和。
 
-$$G. \\tag{4}$$
+$$L([]). \tag{3}$$
 
-### 3.4 约束
+$$L(u::v). \tag{4}$$
 
-$$C1(P). \\tag{5}$$
+**有效路径** $ValidPath$
+精确含义：满足相邻关系的路径。
 
-$$C2(P). \\tag{6}$$
+$$ValidPath(P). \tag{5}$$
 
-### 3.5 优化目标
+### 2.4 约束
 
-$$P. \\tag{7}$$
+**简单路径约束** $C1$
+精确含义：路径不重复经过顶点。
 
-## 4. 算法无关性自检
+$$C1(P). \tag{6}$$
+
+**端点约束** $C2$
+精确含义：路径端点符合声明。
+
+$$C2(P). \tag{7}$$
+
+### 2.5 优化目标
+
+**最优路径** $Optimal$
+精确含义：可行且长度最小。
+
+$$Optimal(P). \tag{8}$$
+
+## 3. 算法无关性自检
 
 只定义问题。
 """
 
 
 def fake_export(_):
-    return ["G", "P"], [
-        ("Given", "G"),
-        ("Decision", "P"),
-        ("Derived", "P"),
-        ("Derived", "G"),
-        ("Constraints", "C1(P)"),
-        ("Constraints", "C2(P)"),
-        ("Objective", "P"),
+    symbols = ["G", "P", "L", "ValidPath", "C1", "C2", "Optimal"]
+    formulas = [
+        ("Given", "G", "G"),
+        ("Decision", "P", "P"),
+        ("Derived", "L", "L([])"),
+        ("Derived", "L", "L(u::v)"),
+        ("Derived", "ValidPath", "ValidPath(P)"),
+        ("Constraints", "C1", "C1(P)"),
+        ("Constraints", "C2", "C2(P)"),
+        ("Objective", "Optimal", "Optimal(P)"),
     ]
+    return symbols, formulas
 
 
 def run_cli(*paths):
@@ -108,9 +126,9 @@ def test_preamble_contains_exactly_one_title(preamble, tmp_path):
 
 @pytest.mark.parametrize(("original", "replacement", "code"), [
     ("## 1. 背景与动机", "## 1. 背景", "MISSING"),
-    ("## 3. 形式化", "### 3. 形式化", "MISSING"),
-    ("## 4. 算法无关性自检", "## 3. 形式化", "EXTRA"),
-    ("## 4. 算法无关性自检", "## 5. 额外章节", "EXTRA"),
+    ("## 2. 形式化", "### 2. 形式化", "MISSING"),
+    ("## 3. 算法无关性自检", "## 2. 形式化", "EXTRA"),
+    ("## 3. 算法无关性自检", "## 4. 额外章节", "EXTRA"),
 ])
 def test_chapter_whitelist_is_closed(original, replacement, code, tmp_path):
     document = VALID_DOCUMENT.replace(original, replacement, 1)
@@ -120,9 +138,9 @@ def test_chapter_whitelist_is_closed(original, replacement, code, tmp_path):
 
 
 def test_chapter_order_is_fixed(tmp_path):
-    document = VALID_DOCUMENT.replace("## 3. 形式化", "## 临时", 1)
-    document = document.replace("## 4. 算法无关性自检", "## 3. 形式化", 1)
-    document = document.replace("## 临时", "## 4. 算法无关性自检", 1)
+    document = VALID_DOCUMENT.replace("## 2. 形式化", "## 临时", 1)
+    document = document.replace("## 3. 算法无关性自检", "## 2. 形式化", 1)
+    document = document.replace("## 临时", "## 3. 算法无关性自检", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert "ORDER" in result.stdout
@@ -130,116 +148,110 @@ def test_chapter_order_is_fixed(tmp_path):
 
 @pytest.mark.parametrize("inner_fence", ["```", "````text"])
 def test_fenced_heading_is_not_a_chapter(inner_fence, tmp_path):
-    block = f"````text\n{inner_fence}\n## 5. 虚假章节\n{inner_fence}\n````"
+    block = f"````text\n{inner_fence}\n## 4. 虚假章节\n{inner_fence}\n````"
     document = VALID_DOCUMENT.replace("背景。", "背景。\n\n" + block, 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 0, result.stdout
 
 
 @pytest.mark.parametrize("addition", [
-    "表前说明。",
+    "条目前说明。",
     "### 术语补充",
     "- 额外列表",
     "> 额外引用",
 ])
-def test_glossary_rejects_content_outside_table(addition, tmp_path):
-    document = VALID_DOCUMENT.replace(
-        "| 术语 | 符号 | 精确含义 |",
-        addition + "\n\n| 术语 | 符号 | 精确含义 |",
-        1,
-    )
+def test_entries_reject_content_outside_entries(addition, tmp_path):
+    document = VALID_DOCUMENT.replace("**通行网络**", addition + "\n\n**通行网络**", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
-    assert "GLOSSARY_CONTENT" in result.stdout
+    assert "ENTRY" in result.stdout
     assert addition in result.stdout
 
 
-def test_glossary_rejects_content_after_table(tmp_path):
-    document = VALID_DOCUMENT.replace(
-        "\n## 3. 形式化",
-        "\n表后说明。\n\n## 3. 形式化",
-        1,
-    )
+def test_entries_reject_content_after_formalization(tmp_path):
+    document = VALID_DOCUMENT.replace("\n## 3. 算法无关性自检", "\n额外说明。\n\n## 3. 算法无关性自检", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
-    assert "GLOSSARY_CONTENT" in result.stdout
-
-
-def test_glossary_rejects_a_second_table(tmp_path):
-    document = VALID_DOCUMENT.replace(
-        "\n## 3. 形式化",
-        "\n| 术语 | 符号 | 精确含义 |\n|---|---|---|\n| 额外 | $x$ | 额外 |\n\n## 3. 形式化",
-        1,
-    )
-    result = run_check(document, tmp_path)
-    assert result.returncode == 1
-    assert "GLOSSARY_TABLE" in result.stdout
+    assert "ENTRY_CONTENT" in result.stdout
 
 
 @pytest.mark.parametrize(("original", "replacement", "code"), [
-    ("| 术语 | 符号 | 精确含义 |", "| 名称 | 符号 | 精确含义 |", "GLOSSARY_HEADER"),
-    ("| 术语 | 符号 | 精确含义 |", "| 术语 | 符号 | 精确含义 | 备注 |", "GLOSSARY_HEADER"),
-    ("|---|---|---|", "|---|---|", "GLOSSARY_SEPARATOR"),
-    ("|---|---|---|", "|--|---|---|", "GLOSSARY_SEPARATOR"),
-    ("| 路径 | $P$ | 顶点序列 |", "| 路径 | $P$ |", "GLOSSARY_ROW"),
-    ("| 路径 | $P$ | 顶点序列 |", "| 路径 | $P$ | 顶点序列 | 备注 |", "GLOSSARY_ROW"),
-    ("| 路径 | $P$ | 顶点序列 |", "|  | $P$ | 顶点序列 |", "GLOSSARY_TERM"),
+    ("**通行网络** $G$", "**通行网络** $G$ 额外", "ENTRY_HEADER"),
+    ("**通行网络** $G$", "**** $G$", "ENTRY_HEADER"),
+    ("**通行网络** $G$", "**通行网络** $ $", "ENTRY_SYMBOL"),
+    ("**通行网络** $G$", "**通行网络** $G,P$", "ENTRY_SYMBOL"),
+    ("精确含义：带权图。", "含义：带权图。", "ENTRY_MEANING"),
+    ("精确含义：带权图。", "精确含义：", "ENTRY_MEANING"),
+    ("精确含义：带权图。", "精确含义：带权图。\n无缩进续行。", "ENTRY_CONTENT"),
 ])
-def test_glossary_schema_is_exact(original, replacement, code, tmp_path):
+def test_entry_schema_is_exact(original, replacement, code, tmp_path):
     document = VALID_DOCUMENT.replace(original, replacement, 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert code in result.stdout
 
 
-def test_glossary_requires_a_data_row(tmp_path):
-    document = VALID_DOCUMENT.replace(
-        "| 通行网络 | $G$ | 带权图 |\n| 路径 | $P$ | 顶点序列 |\n",
-        "",
-        1,
-    )
-    result = run_check(document, tmp_path)
-    assert result.returncode == 1
-    assert "GLOSSARY_TABLE" in result.stdout
-
-
-def test_glossary_requires_a_table(tmp_path):
-    start = VALID_DOCUMENT.index("| 术语 |")
-    end = VALID_DOCUMENT.index("\n## 3. 形式化")
-    document = VALID_DOCUMENT[:start] + "没有表格。" + VALID_DOCUMENT[end:]
-    result = run_check(document, tmp_path)
-    assert result.returncode == 1
-    assert "GLOSSARY_TABLE" in result.stdout
-
-
-def test_glossary_rejects_symbols_missing_from_lean(tmp_path):
-    document = VALID_DOCUMENT.replace("| 路径 | $P$ |", "| 路径 | $Q$ |", 1)
+def test_entry_rejects_symbols_missing_from_lean(tmp_path):
+    document = VALID_DOCUMENT.replace("**路径** $P$", "**路径** $Q$", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert "not declared in Lean: Q" in result.stdout
 
 
-def test_glossary_rejects_omitted_lean_symbols(tmp_path):
-    document = VALID_DOCUMENT.replace("| 通行网络 | $G$ | 带权图 |\n", "", 1)
+def test_entry_rejects_omitted_lean_symbols(tmp_path):
+    block = "**通行网络** $G$\n精确含义：带权图。\n\n$$G. \\tag{1}$$\n\n"
+    document = VALID_DOCUMENT.replace(block, "", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert "missing from chapter 2: G" in result.stdout
 
 
-def test_glossary_requires_a_symbol(tmp_path):
-    document = VALID_DOCUMENT.replace("| 路径 | $P$ |", "| 路径 |  |", 1)
+def test_entry_rejects_wrong_category(tmp_path):
+    block = "**路径** $P$\n精确含义：顶点序列。\n\n$$P. \\tag{2}$$\n\n"
+    document = VALID_DOCUMENT.replace(block, "", 1)
+    document = document.replace("### 2.2 决策变量", block + "### 2.2 决策变量", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
-    assert "GLOSSARY_SYMBOL" in result.stdout
+    assert "category" in result.stdout
 
 
-def test_chapter_three_is_regenerated_before_validation(tmp_path):
+def test_duplicate_entry_symbols_are_rejected(tmp_path):
+    block = "**通行网络** $G$\n精确含义：带权图。\n\n$$G. \\tag{1}$$\n\n"
+    document = VALID_DOCUMENT.replace(block, block + block, 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "duplicate" in result.stdout
+
+
+def test_formulas_are_regenerated_before_validation(tmp_path):
     document = VALID_DOCUMENT.replace("$$P. \\tag{2}$$", "$$Q. \\tag{2}$$", 1)
     path = tmp_path / "formalization.md"
     path.write_text(document, encoding="utf-8")
     result = run_cli(path)
     assert result.returncode == 0, result.stdout
     assert path.read_text(encoding="utf-8") == VALID_DOCUMENT
+
+
+def test_missing_formula_is_inserted_after_its_entry(tmp_path):
+    document = VALID_DOCUMENT.replace("\n$$P. \\tag{2}$$\n", "", 1)
+    path = tmp_path / "formalization.md"
+    path.write_text(document, encoding="utf-8")
+    result = run_cli(path)
+    assert result.returncode == 0, result.stdout
+    assert path.read_text(encoding="utf-8") == VALID_DOCUMENT
+
+
+def test_multiple_equations_stay_with_their_single_symbol(tmp_path):
+    document = VALID_DOCUMENT.replace("$$L([]). \\tag{3}$$", "$$wrong. \\tag{3}$$", 1)
+    path = tmp_path / "formalization.md"
+    path.write_text(document, encoding="utf-8")
+    result = run_cli(path)
+    assert result.returncode == 0, result.stdout
+    text = path.read_text(encoding="utf-8")
+    start = text.index("**路径长度** $L$")
+    end = text.index("**有效路径** $ValidPath$")
+    assert text[start:end].count("$$") == 4
+    assert text == VALID_DOCUMENT
 
 
 def test_all_overlong_lines_are_reported(tmp_path):
@@ -286,7 +298,7 @@ def test_cli_checks_multiple_documents_and_combines_status(tmp_path):
     valid = tmp_path / "valid.md"
     valid.write_text(VALID_DOCUMENT, encoding="utf-8")
     invalid = tmp_path / "invalid.md"
-    invalid.write_text(VALID_DOCUMENT + "\n## 5. 额外章节\n", encoding="utf-8")
+    invalid.write_text(VALID_DOCUMENT + "\n## 4. 额外章节\n", encoding="utf-8")
     result = run_cli(valid, invalid)
     assert result.returncode == 1
     assert f"OK {valid}" in result.stdout
@@ -297,14 +309,6 @@ def test_cli_reports_read_errors(tmp_path):
     result = run_cli(tmp_path / "missing.md")
     assert result.returncode == 2
     assert "ERROR" in result.stdout
-
-
-def test_duplicate_glossary_symbols_are_rejected(tmp_path):
-    row = "| 通行网络 | $G$ | 带权图 |\n"
-    document = VALID_DOCUMENT.replace(row, row + row, 1)
-    result = run_check(document, tmp_path)
-    assert result.returncode == 1
-    assert "duplicate" in result.stdout
 
 
 def test_lean_source_must_follow_the_title(tmp_path):

@@ -36,14 +36,14 @@ def isolated_support(tmp_path):
 def test_export_allows_any_positive_constraint_count(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
-        "SYMBOLS\tG",
-        "FORMULA\tGiven\tG",
-        "FORMULA\tDecision\tP",
-        "FORMULA\tDerived\tL",
-        "FORMULA\tConstraints\tC1",
-        "FORMULA\tConstraints\tC2",
-        "FORMULA\tConstraints\tC3",
-        "FORMULA\tObjective\tP^*",
+        "SYMBOLS\tG\tP\tL\tC1\tC2\tC3\tP^*",
+        "FORMULA\tGiven\tG\tG",
+        "FORMULA\tDecision\tP\tP",
+        "FORMULA\tDerived\tL\tL",
+        "FORMULA\tConstraints\tC1\tC1",
+        "FORMULA\tConstraints\tC2\tC2",
+        "FORMULA\tConstraints\tC3\tC3",
+        "FORMULA\tObjective\tP^*\tP^*",
     ])
 
     def fake_run(command, cwd, timeout=180, input_text=None):
@@ -59,7 +59,7 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
         mock.patch.object(lean_export, "validate_mathlib"), \
         mock.patch.object(lean_export, "run", side_effect=fake_run):
         _, formulas = lean_export.export_formalization(source)
-    assert [formula for category, formula in formulas if category == "Constraints"] == [
+    assert [formula for category, _, formula in formulas if category == "Constraints"] == [
         "C1",
         "C2",
         "C3",
@@ -105,12 +105,12 @@ def test_semantic_directory_rejects_an_additional_file(tmp_path):
 def test_export_does_not_install_or_update_dependencies(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
-        "SYMBOLS\tG",
-        "FORMULA\tGiven\tG",
-        "FORMULA\tDecision\tP",
-        "FORMULA\tDerived\tL",
-        "FORMULA\tConstraints\tC1",
-        "FORMULA\tObjective\tP^*",
+        "SYMBOLS\tG\tP\tL\tC1\tP^*",
+        "FORMULA\tGiven\tG\tG",
+        "FORMULA\tDecision\tP\tP",
+        "FORMULA\tDerived\tL\tL",
+        "FORMULA\tConstraints\tC1\tC1",
+        "FORMULA\tObjective\tP^*\tP^*",
     ])
     commands = []
 
@@ -138,12 +138,12 @@ def test_export_does_not_install_or_update_dependencies(tmp_path):
 def test_identical_successful_export_is_reused(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
-        "SYMBOLS\tG",
-        "FORMULA\tGiven\tG",
-        "FORMULA\tDecision\tP",
-        "FORMULA\tDerived\tL",
-        "FORMULA\tConstraints\tC1",
-        "FORMULA\tObjective\tP^*",
+        "SYMBOLS\tG\tP\tL\tC1\tP^*",
+        "FORMULA\tGiven\tG\tG",
+        "FORMULA\tDecision\tP\tP",
+        "FORMULA\tDerived\tL\tL",
+        "FORMULA\tConstraints\tC1\tC1",
+        "FORMULA\tObjective\tP^*\tP^*",
     ])
     commands = []
 
@@ -168,12 +168,12 @@ def test_identical_successful_export_is_reused(tmp_path):
 def test_only_changed_module_is_recompiled(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
-        "SYMBOLS\tG",
-        "FORMULA\tGiven\tG",
-        "FORMULA\tDecision\tP",
-        "FORMULA\tDerived\tL",
-        "FORMULA\tConstraints\tC1",
-        "FORMULA\tObjective\tP^*",
+        "SYMBOLS\tG\tP\tL\tC1\tP^*",
+        "FORMULA\tGiven\tG\tG",
+        "FORMULA\tDecision\tP\tP",
+        "FORMULA\tDerived\tL\tL",
+        "FORMULA\tConstraints\tC1\tC1",
+        "FORMULA\tObjective\tP^*\tP^*",
     ])
     compiled = []
 

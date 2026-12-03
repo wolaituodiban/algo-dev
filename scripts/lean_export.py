@@ -145,10 +145,11 @@ def parse_export(output):
         if line.startswith("SYMBOLS\t"):
             symbols = line.rstrip("\n").split("\t")[1:]
         elif line.startswith("FORMULA\t"):
-            _, category, formula = line.split("\t", 2)
-            formulas.append((category, formula.replace("⏎", "\n")))
-    present = {category for category, _ in formulas}
-    if not symbols or present != set(CATEGORIES):
+            _, category, symbol, formula = line.split("\t", 3)
+            formulas.append((category, symbol, formula.replace("⏎", "\n")))
+    present = {category for category, _, _ in formulas}
+    formula_symbols = {symbol for _, symbol, _ in formulas}
+    if not symbols or present != set(CATEGORIES) or formula_symbols != set(symbols):
         raise ExportError(f"Unexpected exporter output: symbols={symbols}, formulas={formulas}")
     return symbols, formulas
 

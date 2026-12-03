@@ -55,7 +55,7 @@ def test_lean_source_is_required(tmp_path):
     assert "LEAN_SOURCE" in result.stdout
 
 
-def test_check_restores_hand_edited_chapter_three(tmp_path):
+def test_check_restores_hand_edited_formulas(tmp_path):
     expected = target_document()
     edited = expected.replace(
         "$$L(P)=",
@@ -67,18 +67,18 @@ def test_check_restores_hand_edited_chapter_three(tmp_path):
     assert path.read_text(encoding="utf-8") == expected
 
 
-def test_glossary_must_cover_every_exported_symbol(tmp_path):
-    document = "\n".join(
-        line for line in target_document().splitlines() if "| $L$ |" not in line
-    ) + "\n"
-    path, result = run_check(document, tmp_path)
+def test_entries_must_cover_every_exported_symbol(tmp_path):
+    document = target_document()
+    start = document.index("**路径长度** $L$")
+    end = document.index("### 2.4 约束", start)
+    document = document[:start] + document[end:]
+    _, result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert "SYMBOL" in result.stdout
-    assert "L" in result.stdout
-    assert "$$L(D," in path.read_text(encoding="utf-8")
+    assert "missing from chapter 2: L" in result.stdout
 
 
-def test_new_declaration_must_be_declared_in_glossary(tmp_path):
+def test_new_declaration_must_be_declared_in_an_entry(tmp_path):
     source = copied_formalization(tmp_path)
     constraints = source / "Constraints.lean"
     constraints.write_text(
