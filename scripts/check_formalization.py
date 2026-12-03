@@ -151,7 +151,7 @@ def lean_source(path, text):
     return source if source.is_absolute() else path.parent / source
 
 
-def regenerated_chapter(formulas):
+def regenerated_chapter(formulas, newline):
     lines = []
     number = 1
     for category, title in CATEGORY_TITLES:
@@ -159,6 +159,7 @@ def regenerated_chapter(formulas):
         for actual_category, formula in formulas:
             if actual_category != category:
                 continue
+            formula = formula.replace("\n", newline)
             lines.extend((f"$${formula}. \\tag{{{number}}}$$", ""))
             number += 1
     return lines
@@ -170,13 +171,13 @@ def regenerate_lean_chapter(path, text, ordered):
         return text, None
     symbols, formulas = export_formalization(source)
     newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.split(newline)
+    lines = re.split(r"\r\n|\n", text)
     trailing_newline = lines[-1] == ""
     if trailing_newline:
         lines.pop()
     start = ordered[2].line
     end = ordered[3].line - 1
-    updated_lines = lines[:start] + [""] + regenerated_chapter(formulas) + lines[end:]
+    updated_lines = lines[:start] + [""] + regenerated_chapter(formulas, newline) + lines[end:]
     updated = newline.join(updated_lines) + (newline if trailing_newline else "")
     if updated != text:
         path.write_text(updated, encoding="utf-8", newline="")
@@ -184,7 +185,16 @@ def regenerate_lean_chapter(path, text, ordered):
 
 
 def normalized_symbol(symbol):
-    return normalize_pseudocode_text(compact_math_whitespace(symbol))
+    normalized = normalize_pseudocode_text(compact_math_whitespace(symbol))
+    normalized = normalized.replace("\\varepsilon", "\\epsilon").replace("ε", "\\epsilon")
+    normalized = normalized.replace("\\varphi", "\\phi").replace("φ", "\\phi")
+    wrapper = re.fullmatch(r"\\(?:mathrm|operatorname)\{([^{}]+)\}(.*)", normalized)
+    if wrapper:
+        normalized = wrapper.group(1) + wrapper.group(2)
+    base, opening, _ = normalized.partition("(")
+    if opening and base and normalized.endswith(")"):
+        return base
+    return normalized
 
 
 def check_lean_symbols(path, entries, exported):

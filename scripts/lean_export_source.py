@@ -13,6 +13,9 @@ def displayName (name : Name) : String :=
 latex_pp_rules (kind := const)
   | Expr.const name _ => return LatexData.atomString (displayName name)
 
+latex_pp_rules (kind := lit)
+  | Expr.lit (Literal.strVal value) => return LatexData.atomString value
+
 latex_pp_const_rule List.nil := return LatexData.atomString "[]"
 latex_pp_app_rules (const := List.nil)
   | _, _ => return LatexData.atomString "[]"
@@ -33,6 +36,21 @@ latex_pp_app_rules (const := Subtype)
         let condition ← latexPP body
         return LatexData.ofString (
           "\\{" ++ name.toLatex ++ " : " ++ base.latex.1 ++ " \\mid " ++ condition.latex.1 ++ "\\}")
+
+latex_pp_app_rules (const := ite)
+  | _, #[_, condition, _, ifTrue, ifFalse] => do
+      let c ← latexPP condition
+      let t ← latexPP ifTrue
+      let f ← latexPP ifFalse
+      return LatexData.ofString (
+        "\\begin{cases} " ++ t.latex.1 ++ " & " ++ c.latex.1 ++ " \\\\ " ++
+        f.latex.1 ++ " & \\text{otherwise} \\end{cases}")
+
+latex_pp_app_rules (const := Or)
+  | _, #[left, right] => do
+      let a ← latexPP left
+      let b ← latexPP right
+      return a ++ LatexData.nonAssocOp " \\lor " 30 ++ b
 
 latex_pp_app_rules (const := And)
   | _, #[left, right] => do
@@ -123,7 +141,8 @@ def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclarati
       let isProjection ← Lean.isProjectionFn name
       let generated := generatedByStructure env structures name
       let internal := name.isInternal && !Lean.isPrivateName name
-      unless isMatcher || isProjection || generated || internal do
+      let generatedProof := name.getString!.startsWith "proof_"
+      unless isMatcher || isProjection || generated || internal || generatedProof do
         match info with
         | .inductInfo _ | .defnInfo _ =>
             let some ranges ← Lean.findDeclarationRanges? name
@@ -143,8 +162,23 @@ def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclarati
     else
       a.name.toString <= b.name.toString
 
+def formatFormula (formula : String) : String :=
+  let withCases := formula.replace " \\\\ " " \\\\ \n"
+  let withLogic := withCases.replace " \\land " " \\\\ \n\\land "
+  let withForall := withLogic.replace " \\forall " " \\\\ \n\\forall "
+  let withImplication := withForall.replace " \\implies " " \\\\ \n\\implies "
+  let withUnions := withImplication.replace "iUnion" "\\bigcup"
+  let broken := if formula.length <= 200 then withUnions else
+    ((withUnions.replace " :: " " \\\\ \n:: ").replace "\\bigcup" " \\\\ \n\\bigcup").replace " \n" "\n"
+  let cleaned := broken.splitOn "\n" |>.map String.trimRight
+  if formula.length <= 200 || formula.startsWith "\\begin{cases}" then
+    "\n".intercalate cleaned
+  else
+    "\\begin{gathered}\n" ++ "\n".intercalate cleaned ++ "\n\\end{gathered}"
+
 def formulaLine (category formula : String) : String :=
-  s!"FORMULA\t{category}\t{formula}"
+  let encoded := formatFormula formula |>.replace "\n" "⏎"
+  s!"FORMULA\t{category}\t{encoded}"
 
 end GenericExport
 

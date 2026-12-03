@@ -40,11 +40,15 @@ $$vertices : List_{V}. \tag{3}$$
 
 $$vertices_{nodup} : Nodup(vertices). \tag{4}$$
 
-$$vertices_{complete} : \forall v : V,\ v \in vertices. \tag{5}$$
+$$vertices_{complete} : \\
+\forall v : V,\ v \in vertices. \tag{5}$$
 
 $$w : V \to (V \to \mathbb{Q}). \tag{6}$$
 
-$$w_{nonneg} : \forall u : V,\ \forall v : V,\ E(u, v) \implies 0 \leq w(u, v). \tag{7}$$
+$$w_{nonneg} : \\
+\forall u : V,\ \\
+\forall v : V,\ E(u, v) \\
+\implies 0 \leq w(u, v). \tag{7}$$
 
 $$s : V. \tag{8}$$
 
@@ -68,17 +72,24 @@ $$Adjacent(D, []) ⇔ \bot. \tag{14}$$
 
 $$Adjacent(D, head :: []). \tag{15}$$
 
-$$Adjacent(D, u :: v :: vs) ⇔ E(D, u, v) \land Adjacent(D, v :: vs). \tag{16}$$
+$$Adjacent(D, u :: v :: vs) ⇔ E(D, u, v) \\
+\land Adjacent(D, v :: vs). \tag{16}$$
 
 $$C1(X) ⇔ Nodup(P(X)). \tag{17}$$
 
-$$C2(X) ⇔ head?(P(X)) = some(s(D)) \land getLast?(P(X)) = some(t(D)) \land Adjacent(D, P(X)). \tag{18}$$
+$$C2(X) ⇔ head?(P(X)) = some(s(D)) \\
+\land getLast?(P(X)) = some(t(D)) \\
+\land Adjacent(D, P(X)). \tag{18}$$
 
 ### 3.5 优化目标
 
-$$Feasible(X) ⇔ C1(X) \land C2(X). \tag{19}$$
+$$Feasible(X) ⇔ C1(X) \\
+\land C2(X). \tag{19}$$
 
-$$Optimal(D, X) ⇔ Feasible(X) \land \forall Y : Decision_{D},\ Feasible(Y) \implies L(D, P(X)) \leq L(D, P(Y)). \tag{20}$$
+$$Optimal(D, X) ⇔ Feasible(X) \\
+\land \\
+\forall Y : Decision_{D},\ Feasible(Y) \\
+\implies L(D, P(X)) \leq L(D, P(Y)). \tag{20}$$
 
 ## 4. 算法无关性自检
 
