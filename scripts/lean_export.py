@@ -1,9 +1,11 @@
 """Run the LeanTeX exporter bundled with a formalization directory."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import tomllib
 
 if __package__:
@@ -104,18 +106,80 @@ def validate_mathlib(source, lake, config):
         raise ExportError("mathlib precompiled cache is missing Real.Basic; run scripts/setup_environment.sh")
 
 
+def semantic_sources(source):
+    return tuple((source / f"{module}.lean").read_bytes() for module in SEMANTIC_FILES)
+
+
+def cache_key(support, sources, kind):
+    digest = hashlib.sha256()
+    values = [(support / filename).read_bytes() for filename in (
+        "lean-toolchain",
+        "lakefile.toml",
+        "lake-manifest.json",
+    )]
+    values.extend(sources)
+    values.append(kind.encode("utf-8"))
+    for value in values:
+        digest.update(len(value).to_bytes(8, "big"))
+        digest.update(value)
+    return digest.hexdigest()
+
+
+def write_cache(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f"{path.name}.", delete=False) as file:
+            temporary = Path(file.name)
+            file.write(content)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def parse_export(output):
+    symbols = []
+    formulas = []
+    for line in output.splitlines():
+        if line.startswith("SYMBOLS\t"):
+            symbols = line.rstrip("\n").split("\t")[1:]
+        elif line.startswith("FORMULA\t"):
+            _, category, formula = line.split("\t", 2)
+            formulas.append((category, formula.replace("⏎", "\n")))
+    present = {category for category, _ in formulas}
+    if not symbols or present != set(CATEGORIES):
+        raise ExportError(f"Unexpected exporter output: symbols={symbols}, formulas={formulas}")
+    return symbols, formulas
+
+
 def export_formalization(source):
     source = source.resolve()
     validate_semantic_directory(source)
+    sources = semantic_sources(source)
     support = SUPPORT_DIR
     lake = lake_executable(support)
     validate_lean_tex(support, lake, lean_tex_config(support))
     validate_mathlib(support, lake, lake_requirement(support, "mathlib"))
+    cache = support / ".lake" / "formalization-cache"
+    export_cache = cache / "exports" / f"{cache_key(support, sources, LEAN_EXPORT_SOURCE)}.txt"
+    try:
+        return parse_export(export_cache.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ExportError):
+        pass
     run([lake, "build", "LeanTeX.Builtins"], support)
     lean = lake.with_name("lean.exe" if os.name == "nt" else "lean")
     build_lib = support / ".lake" / "build" / "lib" / "lean"
     build_lib.mkdir(parents=True, exist_ok=True)
-    for module in SEMANTIC_FILES:
+    for index, module in enumerate(SEMANTIC_FILES):
+        module_sources = sources[:index + 1]
+        module_cache = cache / "modules" / f"{cache_key(support, module_sources, module)}.olean"
+        output = build_lib / f"{module}.olean"
+        try:
+            write_cache(output, module_cache.read_bytes())
+            continue
+        except OSError:
+            pass
         run(
             [
                 lake,
@@ -124,24 +188,18 @@ def export_formalization(source):
                 f"--root={source}",
                 source / f"{module}.lean",
                 "-o",
-                build_lib / f"{module}.olean",
+                output,
             ],
             support,
         )
+        if output.exists() and semantic_sources(source)[:index + 1] == module_sources:
+            write_cache(module_cache, output.read_bytes())
     result = run(
         [lake, "env", lean, f"--root={support}", "--stdin"],
         support,
         input_text=LEAN_EXPORT_SOURCE,
     )
-    symbols = []
-    formulas = []
-    for line in result.stdout.splitlines():
-        if line.startswith("SYMBOLS\t"):
-            symbols = line.rstrip("\n").split("\t")[1:]
-        elif line.startswith("FORMULA\t"):
-            _, category, formula = line.split("\t", 2)
-            formulas.append((category, formula))
-    present = {category for category, _ in formulas}
-    if not symbols or present != set(CATEGORIES):
-        raise ExportError(f"Unexpected exporter output: symbols={symbols}, formulas={formulas}")
-    return symbols, formulas
+    exported = parse_export(result.stdout)
+    if semantic_sources(source) == sources:
+        write_cache(export_cache, result.stdout.encode("utf-8"))
+    return exported

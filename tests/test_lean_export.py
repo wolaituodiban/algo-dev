@@ -25,6 +25,14 @@ def make_semantic_input(tmp_path):
     return source
 
 
+def isolated_support(tmp_path):
+    support = tmp_path / "support"
+    support.mkdir()
+    for filename in ("lean-toolchain", "lakefile.toml", "lake-manifest.json"):
+        (support / filename).write_bytes((ROOT / filename).read_bytes())
+    return support
+
+
 def test_export_allows_any_positive_constraint_count(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
@@ -43,7 +51,8 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
             return SimpleNamespace(stdout=output)
         return SimpleNamespace(stdout="")
 
-    with mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
+    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
+        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
         mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
         mock.patch.object(lean_export, "lake_requirement", return_value={}), \
         mock.patch.object(lean_export, "validate_lean_tex"), \
@@ -111,7 +120,8 @@ def test_export_does_not_install_or_update_dependencies(tmp_path):
             return SimpleNamespace(stdout=output)
         return SimpleNamespace(stdout="")
 
-    with mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
+    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
+        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
         mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
         mock.patch.object(lean_export, "lake_requirement", return_value={}), \
         mock.patch.object(lean_export, "validate_lean_tex"), \
@@ -123,3 +133,67 @@ def test_export_does_not_install_or_update_dependencies(tmp_path):
         assert "checkout" not in command
         assert "update" not in command
         assert "cache" not in command
+
+
+def test_identical_successful_export_is_reused(tmp_path):
+    source = make_semantic_input(tmp_path)
+    output = "\n".join([
+        "SYMBOLS\tG",
+        "FORMULA\tGiven\tG",
+        "FORMULA\tDecision\tP",
+        "FORMULA\tDerived\tL",
+        "FORMULA\tConstraints\tC1",
+        "FORMULA\tObjective\tP^*",
+    ])
+    commands = []
+
+    def fake_run(command, cwd, timeout=180, input_text=None):
+        commands.append(command)
+        return SimpleNamespace(stdout=output if "--stdin" in command else "")
+
+    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
+        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
+        mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
+        mock.patch.object(lean_export, "lake_requirement", return_value={}), \
+        mock.patch.object(lean_export, "validate_lean_tex"), \
+        mock.patch.object(lean_export, "validate_mathlib"), \
+        mock.patch.object(lean_export, "run", side_effect=fake_run):
+        expected = lean_export.export_formalization(source)
+        command_count = len(commands)
+        actual = lean_export.export_formalization(source)
+    assert actual == expected
+    assert len(commands) == command_count
+
+
+def test_only_changed_module_is_recompiled(tmp_path):
+    source = make_semantic_input(tmp_path)
+    output = "\n".join([
+        "SYMBOLS\tG",
+        "FORMULA\tGiven\tG",
+        "FORMULA\tDecision\tP",
+        "FORMULA\tDerived\tL",
+        "FORMULA\tConstraints\tC1",
+        "FORMULA\tObjective\tP^*",
+    ])
+    compiled = []
+
+    def fake_run(command, cwd, timeout=180, input_text=None):
+        if "-o" in command:
+            output_index = command.index("-o") + 1
+            Path(command[output_index]).write_bytes(b"olean")
+            compiled.append(Path(command[output_index - 2]).stem)
+        return SimpleNamespace(stdout=output if "--stdin" in command else "")
+
+    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
+        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
+        mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
+        mock.patch.object(lean_export, "lake_requirement", return_value={}), \
+        mock.patch.object(lean_export, "validate_lean_tex"), \
+        mock.patch.object(lean_export, "validate_mathlib"), \
+        mock.patch.object(lean_export, "run", side_effect=fake_run):
+        lean_export.export_formalization(source)
+        assert compiled == ["Given", "Decision", "Derived", "Constraints", "Objective"]
+        compiled.clear()
+        (source / "Objective.lean").write_text("changed", encoding="utf-8")
+        lean_export.export_formalization(source)
+    assert compiled == ["Objective"]
