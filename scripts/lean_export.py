@@ -57,68 +57,51 @@ def lake_executable(source):
     candidates = sorted(toolchains.glob(f"lean-{version}-*/bin/{executable}"))
     candidates += sorted(toolchains.glob(f"leanprover--lean4---v{version}/bin/{executable}"))
     if not candidates:
-        raise ExportError("Skill-local Lean toolchain not found; run scripts/setup_environment.py")
+        raise ExportError("Skill-local Lean toolchain not found; run scripts/setup_environment.sh")
     return candidates[-1]
 
 
-def replace_once(path, old, new):
-    text = path.read_text(encoding="utf-8")
-    if new in text:
-        return
-    if old not in text:
-        raise ExportError(f"LeanTeX compatibility patch does not apply: {path}")
-    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+def lake_requirement(source, name):
+    config = tomllib.loads((source / "lakefile.toml").read_text(encoding="utf-8"))
+    requirements = [item for item in config.get("require", []) if item.get("name") == name]
+    if len(requirements) != 1:
+        raise ExportError(f"Expected exactly one {name} requirement")
+    return requirements[0]
 
 
-def prepare_lean_tex(source, lake, config):
-    package = source / ".lake" / "packages" / "LeanTeX"
+def validate_dependency(source, config):
+    name = config["name"]
+    package = source / ".lake" / "packages" / name
     if not package.is_dir():
-        run(["git", "clone", config["git"], package], source)
-        run(["git", "-C", package, "checkout", config["rev"]], source)
+        raise ExportError(f"{name} is not installed; run scripts/setup_environment.sh")
     checked_out = run(["git", "-C", package, "rev-parse", "HEAD"], source).stdout.strip()
     if checked_out != config["rev"]:
-        raise ExportError(
-            f"LeanTeX revision mismatch: expected {config['rev']}, found {checked_out}"
-        )
-    replace_once(
-        package / "lakefile.lean",
-        'require "leanprover-community" / "proofwidgets" @ git "v0.0.53"\n\n',
-        "-- Modified locally: omit ProofWidgets, which Basic and Builtins do not use.\n",
-    )
-    replace_once(
-        package / "LeanTeX.lean",
-        "import LeanTeX.Basic\n",
-        "-- Modified locally: omit the unused ProofWidgets-backed widget.\nimport LeanTeX.Basic\n",
-    )
-    replace_once(
-        package / "LeanTeX.lean",
-        "import LeanTeX.Widget\n",
-        "",
-    )
-    rules = package / "LeanTeX" / "RuleSyntax.lean"
-    replace_once(
-        rules,
-        "import LeanTeX.Basic\n",
-        "import LeanTeX.Basic\n\n-- Modified locally: use def for Lean 4.24 compatibility.\n",
-    )
-    text = rules.read_text(encoding="utf-8")
-    if "aux_def latex_pp_rule" in text:
-        rules.write_text(text.replace("aux_def latex_pp_rule", "def latex_pp_rule"), encoding="utf-8")
+        raise ExportError(f"{name} revision mismatch: expected {config['rev']}, found {checked_out}")
     manifest_path = source / "lake-manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
-    entries = [item for item in manifest.get("packages", []) if item.get("name") == "LeanTeX"]
-    if any(item.get("rev") != config["rev"] for item in entries):
-        raise ExportError(f"LeanTeX manifest revision mismatch: expected {config['rev']}")
+    if not manifest_path.exists():
+        raise ExportError(f"lake-manifest.json is missing; run scripts/setup_environment.sh")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = [item for item in manifest.get("packages", []) if item.get("name") == name]
     if not entries:
-        run([lake, "update"], source)
+        raise ExportError(f"{name} is missing from lake-manifest.json; run scripts/setup_environment.sh")
+    if any(item.get("rev") != config["rev"] for item in entries):
+        raise ExportError(f"{name} manifest revision mismatch: expected {config['rev']}")
+    return package
+
+
+def validate_lean_tex(source, lake, config):
+    validate_dependency(source, config)
 
 
 def lean_tex_config(source):
-    config = tomllib.loads((source / "lakefile.toml").read_text(encoding="utf-8"))
-    requirements = [item for item in config.get("require", []) if item.get("name") == "LeanTeX"]
-    if len(requirements) != 1:
-        raise ExportError("Expected exactly one LeanTeX requirement")
-    return requirements[0]
+    return lake_requirement(source, "LeanTeX")
+
+
+def validate_mathlib(source, lake, config):
+    package = validate_dependency(source, config)
+    basic = package / ".lake" / "build" / "lib" / "lean" / "Mathlib" / "Data" / "Real" / "Basic.olean"
+    if not basic.exists():
+        raise ExportError("mathlib precompiled cache is missing Real.Basic; run scripts/setup_environment.sh")
 
 
 def export_formalization(source):
@@ -126,7 +109,8 @@ def export_formalization(source):
     validate_semantic_directory(source)
     support = SUPPORT_DIR
     lake = lake_executable(support)
-    prepare_lean_tex(support, lake, lean_tex_config(support))
+    validate_lean_tex(support, lake, lean_tex_config(support))
+    validate_mathlib(support, lake, lake_requirement(support, "mathlib"))
     run([lake, "build", "LeanTeX.Builtins"], support)
     lean = lake.with_name("lean.exe" if os.name == "nt" else "lean")
     build_lib = support / ".lake" / "build" / "lib" / "lean"

@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import tomllib
 
 import pytest
 
@@ -12,7 +14,9 @@ def test_environment_configuration_is_centralized():
     assert (ROOT / "lakefile.toml").is_file()
     assert (ROOT / "lean-toolchain").is_file()
     assert (ROOT / "lake-manifest.json").is_file()
-    assert (ROOT / "scripts" / "setup_environment.py").is_file()
+    assert (ROOT / "scripts" / "setup_environment.sh").is_file()
+    assert (ROOT / "elan-release.env").is_file()
+    assert not (ROOT / "scripts" / "setup_environment.py").exists()
     assert not (ROOT / "scripts" / "lean_formalization").exists()
 
 
@@ -30,3 +34,26 @@ def test_semantic_modules_compile_in_document_order():
         "Constraints",
         "Objective",
     )
+
+
+def test_mathlib_is_a_pinned_internal_dependency():
+    config = tomllib.loads((ROOT / "lakefile.toml").read_text(encoding="utf-8"))
+    requirements = [item for item in config["require"] if item["name"] == "mathlib"]
+    assert len(requirements) == 1
+    assert requirements[0]["rev"] == "6cecf71a82a22ea7c01598800e12f3e8eb66894b"
+
+
+def test_real_and_extended_real_are_available():
+    lake = lean_export.lake_executable(ROOT)
+    lean = lake.with_name("lean.exe")
+    result = subprocess.run(
+        [str(lake), "env", str(lean), "--stdin"],
+        cwd=ROOT,
+        input="import Mathlib.Data.Real.Basic\nimport Mathlib.Data.ENNReal.Basic\n#check Real\n#check ENNReal\n",
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Real : Type" in result.stdout
+    assert "ENNReal : Type" in result.stdout

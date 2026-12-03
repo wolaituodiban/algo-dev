@@ -1,3 +1,5 @@
+import Mathlib.Data.Rat.Defs
+
 namespace ShortestPath
 
 structure Given where

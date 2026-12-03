@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+cd "$ROOT"
+export ELAN_HOME="$ROOT/.elan"
+export UV_CACHE_DIR="$ROOT/.cache/uv"
+source "$ROOT/elan-release.env"
+TOOLCHAIN=$(tr -d '[:space:]' < "$ROOT/lean-toolchain")
+
+uv sync --frozen
+git --version
+
+install_elan() {
+  local system machine platform arch asset id digest archive url member
+  system=$(uname -s)
+  machine=$(uname -m)
+  case "$system" in
+    MINGW*|MSYS*|CYGWIN*) platform=WINDOWS ;;
+    Linux) platform=LINUX ;;
+    Darwin) platform=DARWIN ;;
+    *) echo "Unsupported system: $system" >&2; return 1 ;;
+  esac
+  case "$machine" in
+    x86_64|amd64) arch=X86_64 ;;
+    aarch64|arm64) arch=AARCH64 ;;
+    *) echo "Unsupported architecture: $machine" >&2; return 1 ;;
+  esac
+  if [[ "$platform" == WINDOWS && "$arch" == AARCH64 ]]; then
+    echo "Unsupported platform: $system $machine" >&2
+    return 1
+  fi
+  asset="${platform}_${arch}_ASSET"
+  id="${platform}_${arch}_ID"
+  digest="${platform}_${arch}_SHA256"
+  asset="${!asset}"
+  id="${!id}"
+  digest="${!digest}"
+  archive="$ROOT/tmp/$asset"
+  url="https://api.github.com/repos/leanprover/elan/releases/assets/$id"
+  mkdir -p "$ROOT/tmp" "$ELAN_HOME/bin"
+  curl --fail --location --retry 3 --connect-timeout 30 --max-time 600 \
+    --header "Accept: application/octet-stream" --output "$archive" "$url"
+  echo "$digest  $archive" | sha256sum --check -
+  if [[ "$platform" == WINDOWS ]]; then
+    member=elan-init.exe
+    unzip -p "$archive" "$member" > "$ROOT/tmp/$member"
+  else
+    member=elan-init
+    tar -xOf "$archive" "$member" > "$ROOT/tmp/$member"
+    chmod +x "$ROOT/tmp/$member"
+  fi
+  "$ROOT/tmp/$member" -y --no-modify-path --default-toolchain none
+  rm -f "$archive" "$ROOT/tmp/$member"
+}
+
+if [[ ! -s "$ELAN_HOME/bin/elan" ]]; then
+  install_elan
+fi
+export PATH="$ELAN_HOME/bin:$PATH"
+elan run --install "$TOOLCHAIN" lake exe cache get
+elan run "$TOOLCHAIN" lake build LeanTeX.Builtins Mathlib.Data.Real.Basic Mathlib.Data.ENNReal.Basic
+printf 'Isolated environment is ready.\n'

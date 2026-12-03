@@ -1,4 +1,5 @@
 LEAN_EXPORT_SOURCE = r"""import Objective
+import Mathlib.Data.Rat.Defs
 import LeanTeX.Builtins
 import Lean.Elab.Command
 
