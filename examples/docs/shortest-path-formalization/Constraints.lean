@@ -8,7 +8,7 @@ def Adjacent (D : Given) : List D.V → Prop
   | u :: v :: vs => D.E u v ∧ Adjacent D (v :: vs)
 
 def C1 {D : Given} (X : Decision D) : Prop :=
-  X.P.Nodup
+  X.P.Nodup ∧ X.P.Sublist D.vertices.1
 
 def C2 {D : Given} (X : Decision D) : Prop :=
   X.P.head? = some D.s ∧ X.P.getLast? = some D.t ∧ Adjacent D X.P

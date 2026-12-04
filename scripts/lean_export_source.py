@@ -162,6 +162,22 @@ def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclarati
     else
       a.name.toString <= b.name.toString
 
+def transitiveUsage (env : Environment) (roots : NameSet) : NameSet := Id.run do
+  let mut used : NameSet := {}
+  let mut toProcess := roots
+  while !toProcess.isEmpty do
+    let current := toProcess.min.get!
+    toProcess := toProcess.erase current
+    if !used.contains current then
+      used := used.insert current
+      match env.constants.find? current with
+      | some info =>
+        for dependency in info.getUsedConstantsAsSet do
+          if !used.contains dependency then
+            toProcess := toProcess.insert dependency
+      | none => pure ()
+  return used
+
 def formatFormula (formula : String) : String :=
   let withCases := formula.replace " \\\\ " " \\\\ \n"
   let withLogic := withCases.replace " \\land " " \\\\ \n\\land "
@@ -186,11 +202,18 @@ open GenericExport in
 elab "#export_formalization" : command => do
   let lines ← Elab.Command.runTermElabM fun _ => do
     let declarations ← semanticDeclarations (← getEnv)
+    let optimal := declarations.filter fun declaration =>
+      declaration.category == "Objective" && declaration.name.getString! == "Optimal"
+    let used ← match optimal with
+      | [root] => pure (transitiveUsage (← getEnv) (({} : NameSet).insert root.name))
+      | _ => throwError "Expected exactly one Optimal declaration"
     let mut symbols : Array String := #[]
     let mut formulas : Array String := #[]
+    let mut consumed : Array String := #[]
     for declaration in declarations do
+      let isStructure := Lean.isStructureLike (← getEnv) declaration.name
       let (rendered, declared) ←
-        if Lean.isStructureLike (← getEnv) declaration.name then
+        if isStructure then
           renderStructure declaration.name
         else
           renderDefinition declaration.name
@@ -202,9 +225,16 @@ elab "#export_formalization" : command => do
         formulas := formulas ++ rendered.map (formulaLine declaration.category declared[0]!)
       else
         throwError "Cannot associate formulas with declaration: {declaration.name}"
+      if isStructure then
+        let fields := (Lean.getStructureInfo (← getEnv) declaration.name).fieldNames
+        for (symbol, field) in declared.zip fields do
+          if used.contains (Name.mkStr declaration.name field.toString) then
+            consumed := consumed.push s!"CONSUMED\t{declaration.category}\t{symbol}"
+      else if used.contains declaration.name then
+        consumed := consumed.push s!"CONSUMED\t{declaration.category}\t{declared[0]!}"
     if symbols.toList.length != symbols.toList.eraseDups.length then
       throwError "Duplicate exported symbols"
-    return #["SYMBOLS\t" ++ "\t".intercalate symbols.toList] ++ formulas
+    return #["SYMBOLS\t" ++ "\t".intercalate symbols.toList] ++ formulas ++ consumed
   for line in lines do
     liftIO <| IO.println line
 

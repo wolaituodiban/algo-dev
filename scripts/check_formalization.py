@@ -36,7 +36,7 @@ CATEGORY_TITLES = (
     ("Constraints", "2.4 约束"),
     ("Objective", "2.5 优化目标"),
 )
-ENTRY_HEADER = re.compile(r"^\*\*([^*]+)\*\* \$([^$]+)\$[ \t]*$")
+ENTRY_HEADER = re.compile(r"^术语：(.+?) ([^ \t]+)$")
 MEANING_PREFIX = "精确含义："
 
 
@@ -97,8 +97,8 @@ def formalization_entries(path, lines, chapter, end_line):
         nonlocal status
         if current is None:
             return
-        if not current["meaning_lines"]:
-            print(f"ENTRY_MEANING {path}: line {current['line']}: missing precise meaning")
+        if len(current["meaning_lines"]) != 1:
+            print(f"ENTRY_MEANING {path}: line {current['line']}: expected exactly one precise-meaning line")
             status = 1
         entries.append(current)
 
@@ -126,7 +126,7 @@ def formalization_entries(path, lines, chapter, end_line):
             category_index += 1
             position += 1
             continue
-        if line.startswith("**"):
+        if line.startswith("术语："):
             finish_entry()
             current = None
             match = ENTRY_HEADER.fullmatch(line)
@@ -151,6 +151,7 @@ def formalization_entries(path, lines, chapter, end_line):
                 "normalized": normalized_symbol(symbol),
                 "meaning_lines": [],
                 "formula_seen": False,
+                "formula_count": 0,
             }
             position += 1
             continue
@@ -166,11 +167,11 @@ def formalization_entries(path, lines, chapter, end_line):
             position += 1
             continue
         if line.startswith("  ") and stripped:
-            if current is None or not current["meaning_lines"] or current["formula_seen"]:
-                print(f"ENTRY_CONTENT {path}: line {line_number}: {stripped}")
-                status = 1
+            if current is not None and current["meaning_lines"] and not current["formula_seen"]:
+                print(f"ENTRY_MEANING {path}: line {line_number}: expected exactly one precise-meaning line")
             else:
-                current["meaning_lines"].append(line.rstrip())
+                print(f"ENTRY_CONTENT {path}: line {line_number}: {stripped}")
+            status = 1
             position += 1
             continue
         if line.startswith("$$"):
@@ -179,6 +180,10 @@ def formalization_entries(path, lines, chapter, end_line):
                 status = 1
             else:
                 current["formula_seen"] = True
+                current["formula_count"] += 1
+                if current["formula_count"] > 1:
+                    print(f"ENTRY_FORMULA {path}: line {line_number}: expected exactly one formula block")
+                    status = 1
             end = position
             if not (line.rstrip().endswith("$$") and len(line.rstrip()) >= 4):
                 end += 1
@@ -211,11 +216,19 @@ def formula_map(formulas):
 
 def check_lean_symbols(path, entries, exported):
     status = 0
-    symbols, formulas = exported
+    symbols, formulas, consumed = exported
+    consumed = {(category, normalized_symbol(symbol)) for category, symbol in consumed}
     mapped = formula_map(formulas)
     export_categories = {}
+    reported = set()
     for category, symbol, _ in formulas:
-        export_categories.setdefault(normalized_symbol(symbol), set()).add(category)
+        normalized = normalized_symbol(symbol)
+        export_categories.setdefault(normalized, set()).add(category)
+        key = (category, normalized)
+        if key not in consumed and key not in reported:
+            print(f"UNCONSUMED {path}: {category} {symbol}: no dependency path to Optimal")
+            status = 1
+            reported.add(key)
     exported_normalized = []
     for symbol in symbols:
         normalized = normalized_symbol(symbol)
@@ -258,6 +271,16 @@ def lean_source(path, text):
     return source if source.is_absolute() else path.parent / source
 
 
+def joined_formula(formulas):
+    if len(formulas) == 1:
+        return formulas[0]
+    equations = []
+    for formula in formulas:
+        formula = formula.removeprefix("\\begin{gathered}\n").removesuffix("\n\\end{gathered}")
+        equations.append(formula)
+    return "\\begin{gathered}\n" + (" " + "\\" * 2 + "\n").join(equations) + "\n\\end{gathered}"
+
+
 def regenerated_chapter(entries, formulas, newline):
     mapped = formula_map(formulas)
     lines = []
@@ -267,11 +290,12 @@ def regenerated_chapter(entries, formulas, newline):
         for entry in entries:
             if entry["category"] != category:
                 continue
-            lines.append(f"**{entry['term']}** ${entry['symbol']}$")
+            lines.extend((f"术语：{entry['term']} {entry['symbol']}", ""))
             lines.extend(entry["meaning_lines"])
             lines.append("")
-            for formula in mapped.get((category, entry["normalized"]), []):
-                formula = formula.replace("\n", newline)
+            declarations = mapped.get((category, entry["normalized"]), [])
+            if declarations:
+                formula = joined_formula(declarations).replace("\n", newline)
                 lines.extend((f"$${formula}. \\tag{{{number}}}$$", ""))
                 number += 1
     return lines

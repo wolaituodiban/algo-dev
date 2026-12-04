@@ -141,17 +141,23 @@ def write_cache(path, content):
 def parse_export(output):
     symbols = []
     formulas = []
+    consumed = []
     for line in output.splitlines():
         if line.startswith("SYMBOLS\t"):
             symbols = line.rstrip("\n").split("\t")[1:]
         elif line.startswith("FORMULA\t"):
             _, category, symbol, formula = line.split("\t", 3)
             formulas.append((category, symbol, formula.replace("⏎", "\n")))
+        elif line.startswith("CONSUMED\t"):
+            _, category, symbol = line.split("\t", 2)
+            consumed.append((category, symbol))
     present = {category for category, _, _ in formulas}
     formula_symbols = {symbol for _, symbol, _ in formulas}
     if not symbols or present != set(CATEGORIES) or formula_symbols != set(symbols):
         raise ExportError(f"Unexpected exporter output: symbols={symbols}, formulas={formulas}")
-    return symbols, formulas
+    if not {symbol for _, symbol in consumed}.issubset(formula_symbols):
+        raise ExportError("Consumed symbols are not a subset of exported symbols")
+    return symbols, formulas, consumed
 
 
 def export_formalization(source):

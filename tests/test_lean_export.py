@@ -58,7 +58,7 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
         mock.patch.object(lean_export, "validate_lean_tex"), \
         mock.patch.object(lean_export, "validate_mathlib"), \
         mock.patch.object(lean_export, "run", side_effect=fake_run):
-        _, formulas = lean_export.export_formalization(source)
+        _, formulas, _ = lean_export.export_formalization(source)
     assert [formula for category, _, formula in formulas if category == "Constraints"] == [
         "C1",
         "C2",

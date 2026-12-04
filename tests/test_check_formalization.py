@@ -21,50 +21,58 @@ VALID_DOCUMENT = r"""# 《示例》问题形式化
 
 ### 2.1 给定
 
-**通行网络** $G$
+术语：通行网络 G
+
 精确含义：带权图。
 
 $$G. \tag{1}$$
 
 ### 2.2 决策变量
 
-**路径** $P$
+术语：路径 P
+
 精确含义：顶点序列。
 
 $$P. \tag{2}$$
 
 ### 2.3 辅助定义
 
-**路径长度** $L$
+术语：路径长度 L
+
 精确含义：相邻边权之和。
 
-$$L([]). \tag{3}$$
+$$\begin{gathered}
+L([]) \\
+L(u::v)
+\end{gathered}. \tag{3}$$
 
-$$L(u::v). \tag{4}$$
+术语：有效路径 ValidPath
 
-**有效路径** $ValidPath$
 精确含义：满足相邻关系的路径。
 
-$$ValidPath(P). \tag{5}$$
+$$ValidPath(P). \tag{4}$$
 
 ### 2.4 约束
 
-**简单路径约束** $C1$
+术语：简单路径约束 C1
+
 精确含义：路径不重复经过顶点。
 
-$$C1(P). \tag{6}$$
+$$C1(P). \tag{5}$$
 
-**端点约束** $C2$
+术语：端点约束 C2
+
 精确含义：路径端点符合声明。
 
-$$C2(P). \tag{7}$$
+$$C2(P). \tag{6}$$
 
 ### 2.5 优化目标
 
-**最优路径** $Optimal$
+术语：最优路径 Optimal
+
 精确含义：可行且长度最小。
 
-$$Optimal(P). \tag{8}$$
+$$Optimal(P). \tag{7}$$
 
 ## 3. 算法无关性自检
 
@@ -84,24 +92,25 @@ def fake_export(_):
         ("Constraints", "C2", "C2(P)"),
         ("Objective", "Optimal", "Optimal(P)"),
     ]
-    return symbols, formulas
+    consumed = [(category, symbol) for category, symbol, _ in formulas]
+    return symbols, formulas, consumed
 
 
-def run_cli(*paths):
+def run_cli(*paths, exporter=fake_export):
     output = io.StringIO()
     status = 0
     with contextlib.redirect_stdout(output), mock.patch.object(
-        checker, "export_formalization", side_effect=fake_export
+        checker, "export_formalization", side_effect=exporter
     ):
         for path in paths:
             status = max(status, checker.check_file(path))
     return SimpleNamespace(returncode=status, stdout=output.getvalue(), stderr="")
 
 
-def run_check(document, tmp_path):
+def run_check(document, tmp_path, **kwargs):
     path = tmp_path / "formalization.md"
     path.write_text(document, encoding="utf-8")
-    return run_cli(path)
+    return run_cli(path, **kwargs)
 
 
 def test_valid_document_passes(tmp_path):
@@ -161,7 +170,7 @@ def test_fenced_heading_is_not_a_chapter(inner_fence, tmp_path):
     "> 额外引用",
 ])
 def test_entries_reject_content_outside_entries(addition, tmp_path):
-    document = VALID_DOCUMENT.replace("**通行网络**", addition + "\n\n**通行网络**", 1)
+    document = VALID_DOCUMENT.replace("术语：通行网络 G", addition + "\n\n术语：通行网络 G", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert "ENTRY" in result.stdout
@@ -176,13 +185,13 @@ def test_entries_reject_content_after_formalization(tmp_path):
 
 
 @pytest.mark.parametrize(("original", "replacement", "code"), [
-    ("**通行网络** $G$", "**通行网络** $G$ 额外", "ENTRY_HEADER"),
-    ("**通行网络** $G$", "**** $G$", "ENTRY_HEADER"),
-    ("**通行网络** $G$", "**通行网络** $ $", "ENTRY_SYMBOL"),
-    ("**通行网络** $G$", "**通行网络** $G,P$", "ENTRY_SYMBOL"),
+    ("术语：通行网络 G", "术语：通行网络 G 额外", "SYMBOL"),
+    ("术语：通行网络 G", "术语：通行网络", "ENTRY_HEADER"),
+    ("术语：通行网络 G", "术语：通行网络 G,P", "ENTRY_SYMBOL"),
     ("精确含义：带权图。", "含义：带权图。", "ENTRY_MEANING"),
     ("精确含义：带权图。", "精确含义：", "ENTRY_MEANING"),
     ("精确含义：带权图。", "精确含义：带权图。\n无缩进续行。", "ENTRY_CONTENT"),
+    ("精确含义：带权图。", "精确含义：带权图。\n  缩进续行。", "ENTRY_MEANING"),
 ])
 def test_entry_schema_is_exact(original, replacement, code, tmp_path):
     document = VALID_DOCUMENT.replace(original, replacement, 1)
@@ -192,14 +201,14 @@ def test_entry_schema_is_exact(original, replacement, code, tmp_path):
 
 
 def test_entry_rejects_symbols_missing_from_lean(tmp_path):
-    document = VALID_DOCUMENT.replace("**路径** $P$", "**路径** $Q$", 1)
+    document = VALID_DOCUMENT.replace("术语：路径 P", "术语：路径 Q", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
     assert "not declared in Lean: Q" in result.stdout
 
 
 def test_entry_rejects_omitted_lean_symbols(tmp_path):
-    block = "**通行网络** $G$\n精确含义：带权图。\n\n$$G. \\tag{1}$$\n\n"
+    block = "术语：通行网络 G\n\n精确含义：带权图。\n\n$$G. \\tag{1}$$\n\n"
     document = VALID_DOCUMENT.replace(block, "", 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
@@ -207,7 +216,7 @@ def test_entry_rejects_omitted_lean_symbols(tmp_path):
 
 
 def test_entry_rejects_wrong_category(tmp_path):
-    block = "**路径** $P$\n精确含义：顶点序列。\n\n$$P. \\tag{2}$$\n\n"
+    block = "术语：路径 P\n\n精确含义：顶点序列。\n\n$$P. \\tag{2}$$\n\n"
     document = VALID_DOCUMENT.replace(block, "", 1)
     document = document.replace("### 2.2 决策变量", block + "### 2.2 决策变量", 1)
     result = run_check(document, tmp_path)
@@ -216,7 +225,7 @@ def test_entry_rejects_wrong_category(tmp_path):
 
 
 def test_duplicate_entry_symbols_are_rejected(tmp_path):
-    block = "**通行网络** $G$\n精确含义：带权图。\n\n$$G. \\tag{1}$$\n\n"
+    block = "术语：通行网络 G\n\n精确含义：带权图。\n\n$$G. \\tag{1}$$\n\n"
     document = VALID_DOCUMENT.replace(block, block + block, 1)
     result = run_check(document, tmp_path)
     assert result.returncode == 1
@@ -241,17 +250,38 @@ def test_missing_formula_is_inserted_after_its_entry(tmp_path):
     assert path.read_text(encoding="utf-8") == VALID_DOCUMENT
 
 
-def test_multiple_equations_stay_with_their_single_symbol(tmp_path):
-    document = VALID_DOCUMENT.replace("$$L([]). \\tag{3}$$", "$$wrong. \\tag{3}$$", 1)
+def test_multiple_equations_share_one_formula_block(tmp_path):
+    block = "$$\\begin{gathered}\nL([]) \\\\\nL(u::v)\n\\end{gathered}. \\tag{3}$$"
+    document = VALID_DOCUMENT.replace(block, "$$wrong. \\tag{3}$$", 1)
     path = tmp_path / "formalization.md"
     path.write_text(document, encoding="utf-8")
     result = run_cli(path)
     assert result.returncode == 0, result.stdout
     text = path.read_text(encoding="utf-8")
-    start = text.index("**路径长度** $L$")
-    end = text.index("**有效路径** $ValidPath$")
-    assert text[start:end].count("$$") == 4
+    start = text.index("术语：路径长度 L")
+    end = text.index("术语：有效路径 ValidPath")
+    assert text[start:end].count("$$") == 2
     assert text == VALID_DOCUMENT
+
+
+def test_multiple_formula_blocks_are_rejected(tmp_path):
+    document = VALID_DOCUMENT.replace("$$G. \\tag{1}$$", "$$G. \\tag{1}$$\n\n$$G. \\tag{1}$$", 1)
+    result = run_check(document, tmp_path)
+    assert result.returncode == 1
+    assert "ENTRY_FORMULA" in result.stdout
+
+
+def test_declaration_without_path_to_optimal_is_rejected(tmp_path):
+    def exporter(path):
+        symbols, formulas, consumed = fake_export(path)
+        consumed = [item for item in consumed if item != ("Derived", "ValidPath")]
+        return symbols, formulas, consumed
+
+    result = run_check(VALID_DOCUMENT, tmp_path, exporter=exporter)
+    assert result.returncode == 1
+    assert "UNCONSUMED" in result.stdout
+    assert "ValidPath" in result.stdout
+    assert "Optimal" in result.stdout
 
 
 def test_all_overlong_lines_are_reported(tmp_path):
