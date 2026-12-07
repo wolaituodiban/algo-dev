@@ -30,9 +30,14 @@ install_elan() {
     echo "Unsupported platform: $system $machine" >&2
     return 1
   fi
-  asset="${platform}_${arch}_ASSET"
-  id="${platform}_${arch}_ID"
-  digest="${platform}_${arch}_SHA256"
+  if [[ "$platform" == WINDOWS ]]; then
+    arch=AMD64
+  elif [[ "$platform" == DARWIN && "$arch" == AARCH64 ]]; then
+    arch=ARM64
+  fi
+  asset="ELAN_${platform}_${arch}_ASSET"
+  id="ELAN_${platform}_${arch}_ID"
+  digest="ELAN_${platform}_${arch}_SHA256"
   asset="${!asset}"
   id="${!id}"
   digest="${!digest}"
