@@ -46,7 +46,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 | 阶段 | 阶段门唯一出处 |
 |---|---|
-| S1 问题形式化 | `references/stage1-formalization.md` 工作流程、详细规范 §3 |
+| S1 问题形式化 | `references/stage1-formalization.md` 工作流程第 4 步 |
 | S2 验证器方案 | `references/stage-proposal.md` §1、§6 |
 | S3 验证器实现 | `references/stage-implementation.md` 工作流程 §8 |
 | S4 求解器方案 | `references/stage-proposal.md` §1、§6 |
@@ -74,7 +74,7 @@ S1 问题形式化 → S2 验证器方案 → S3 验证器实现 → S4 求解�
 
 | 触发阶段 | 回退细则唯一出处 |
 |---|---|
-| S1 | `references/stage1-formalization.md` 详细规范 §3 |
+| S1 | `references/stage1-formalization.md` 工作流程第 4 步 |
 | S2/S4 | `references/stage-proposal.md` §9 |
 | S3/S5 | `references/stage-implementation.md` 工作流程 §9 |
 
@@ -135,7 +135,7 @@ tmp 归档/用户自改方案接手规则时，整份读。
 **S1 问题形式化**：
 
 - `references/stage1-formalization.md`
-- `examples/docs/shortest-path-formalization.md`（完整范例）
+- `examples/docs/shortest-path-formalization.md`（条目与导出格式范例）
 
 **S2 验证器方案**：
 
