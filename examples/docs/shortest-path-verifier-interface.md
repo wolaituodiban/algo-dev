@@ -10,18 +10,20 @@ python examples/interface_cli_example.py verify --graph <图文件> --candidate 
 |---|---|---|
 |`--graph`|是|读取给定图的 UTF-8 JSON 文件路径|
 |`--candidate`|是|读取求解器候选路径的 UTF-8 JSON 文件路径|
-|`--output`|是|写入验证结果的 UTF-8 JSON 文件路径|
+|`--output`|是|验证结果文件路径|
 
 ## 2. 输入
 
 |文件|字段及含义|
 |---|---|
 |图文件|使用[求解器接口第 2 章](shortest-path-solver-interface.md#2-输入)的图格式。|
-|候选文件|读取[求解器接口第 3 章](shortest-path-solver-interface.md#3-输出)的 `path` 数组。空数组表示无候选。|
+|候选文件|读取[求解器接口第 3 章](shortest-path-solver-interface.md#3-输出文件)的 `path` 数组。空数组表示无候选。|
 
 非空候选须从给定起点到终点，且每个相邻顶点对须有对应有向边。候选中重复出现的顶点由约束 C1 判定。
 
-## 3. 输出
+## 3. 输出文件
+
+`--output` 指定验证结果文件，格式为 UTF-8 JSON。
 
 |验证结果文件字段|含义|
 |---|---|

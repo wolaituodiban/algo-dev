@@ -51,9 +51,9 @@ python __SCRIPT__ verify --input <输入文件> [--verbose]
 
 输入。
 
-## 3. 输出
+## 3. 输出文件
 
-输出。
+result.json（JSON）记录目标值与逐约束结果。
 
 ## 4. 最小输入输出示例
 
@@ -129,7 +129,7 @@ def test_cli_reports_read_errors(tmp_path):
 
 def test_all_overlong_lines_are_reported(tmp_path):
     document = VALID_DOCUMENT.replace("输入。", "输入。" + " " * 300, 1)
-    document = document.replace("输出。", "输出。" + " " * 300, 1)
+    document = document.replace("逐约束结果。", "逐约束结果。" + " " * 300, 1)
     result = run_check(tmp_path, document)
     assert result.returncode == 1
     diagnostics = [line for line in result.stdout.splitlines() if "LINE_LENGTH" in line]
@@ -174,8 +174,9 @@ def test_title_determines_exactly_one_interface_kind(tmp_path):
 
 @pytest.mark.parametrize(("original", "replacement", "code"), [
     ("## 1. 接口", "## 1. 命令", "MISSING"),
-    ("## 3. 输出", "### 3. 输出", "MISSING"),
-    ("## 4. 最小输入输出示例", "## 3. 输出", "EXTRA"),
+    ("## 3. 输出文件", "### 3. 输出文件", "MISSING"),
+    ("## 3. 输出文件", "## 3. 输出", "EXTRA"),
+    ("## 4. 最小输入输出示例", "## 3. 输出文件", "EXTRA"),
     ("## 4. 最小输入输出示例", "## 6. 额外章节", "EXTRA"),
 ])
 def test_chapter_whitelist_is_closed(original, replacement, code, tmp_path):
@@ -197,8 +198,8 @@ def test_missing_chapter_does_not_hide_locatable_interface_errors(tmp_path):
 def test_reordered_chapters_still_check_cli_and_algorithms(tmp_path):
     document = VALID_DOCUMENT.replace(" [--verbose]", "", 1)
     document = document.replace("A0 EvaluatePath", "A9 EvaluatePath", 1)
-    document = document.replace("## 3. 输出", "## 临时", 1)
-    document = document.replace("## 4. 最小输入输出示例", "## 3. 输出", 1)
+    document = document.replace("## 3. 输出文件", "## 临时", 1)
+    document = document.replace("## 4. 最小输入输出示例", "## 3. 输出文件", 1)
     document = document.replace("## 临时", "## 4. 最小输入输出示例", 1)
     result = run_check(tmp_path, document)
     assert result.returncode == 1
@@ -229,8 +230,8 @@ def test_duplicate_chapters_are_checked_in_their_own_segments(tmp_path):
 
 
 def test_chapter_order_is_fixed(tmp_path):
-    document = VALID_DOCUMENT.replace("## 3. 输出", "## 临时", 1)
-    document = document.replace("## 4. 最小输入输出示例", "## 3. 输出", 1)
+    document = VALID_DOCUMENT.replace("## 3. 输出文件", "## 临时", 1)
+    document = document.replace("## 4. 最小输入输出示例", "## 3. 输出文件", 1)
     document = document.replace("## 临时", "## 4. 最小输入输出示例", 1)
     result = run_check(tmp_path, document)
     assert result.returncode == 1

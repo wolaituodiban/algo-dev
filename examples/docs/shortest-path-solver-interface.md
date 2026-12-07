@@ -9,7 +9,7 @@ python examples/interface_cli_example.py solve --graph <图文件> --output <候
 |参数|必填|含义|
 |---|---|---|
 |`--graph`|是|读取给定图的 UTF-8 JSON 文件路径|
-|`--output`|是|写入候选路径的 UTF-8 JSON 文件路径|
+|`--output`|是|候选文件路径|
 |`--progress`|否|启用逐轮进度，默认关闭|
 
 ## 2. 输入
@@ -20,7 +20,9 @@ python examples/interface_cli_example.py solve --graph <图文件> --output <候
 |`edges`|有向边数组，至多 1000000 项。每项为 `[起点编号, 终点编号, 长度]`，长度为有限非负数，单位为米。同一有序顶点对只出现一次。|
 |`source`、`target`|起点、终点的顶点编号，允许相等。|
 
-## 3. 输出
+## 3. 输出文件
+
+`--output` 指定候选文件，格式为 UTF-8 JSON。
 
 |候选文件字段|含义|
 |---|---|
