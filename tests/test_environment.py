@@ -45,7 +45,7 @@ def test_mathlib_is_a_pinned_internal_dependency():
 
 def test_real_and_extended_real_are_available():
     lake = lean_export.lake_executable(ROOT)
-    lean = lake.with_name("lean.exe")
+    lean = lake.with_name("lean" + lake.suffix)
     result = subprocess.run(
         [str(lake), "env", str(lean), "--stdin"],
         cwd=ROOT,

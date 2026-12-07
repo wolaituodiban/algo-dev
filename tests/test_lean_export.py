@@ -46,7 +46,9 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
         "FORMULA\tObjective\tP^*\tP^*",
     ])
 
-    def fake_run(command, cwd, timeout=180, input_text=None):
+    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
+        if "-o" in command:
+            Path(command[-1]).write_bytes(b"olean")
         if "--stdin" in command:
             return SimpleNamespace(stdout=output)
         return SimpleNamespace(stdout="")
@@ -86,7 +88,7 @@ def test_existing_lean_tex_cache_must_match_the_pin(tmp_path):
         encoding="utf-8",
     )
 
-    def fake_run(command, cwd, timeout=180, input_text=None):
+    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
         assert "rev-parse" in command
         return SimpleNamespace(stdout="wrong\n")
 
@@ -114,8 +116,10 @@ def test_export_does_not_install_or_update_dependencies(tmp_path):
     ])
     commands = []
 
-    def fake_run(command, cwd, timeout=180, input_text=None):
+    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
         commands.append([str(part) for part in command])
+        if "-o" in command:
+            Path(command[-1]).write_bytes(b"olean")
         if "--stdin" in command:
             return SimpleNamespace(stdout=output)
         return SimpleNamespace(stdout="")
@@ -147,8 +151,10 @@ def test_identical_successful_export_is_reused(tmp_path):
     ])
     commands = []
 
-    def fake_run(command, cwd, timeout=180, input_text=None):
+    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
         commands.append(command)
+        if "-o" in command:
+            Path(command[-1]).write_bytes(b"olean")
         return SimpleNamespace(stdout=output if "--stdin" in command else "")
 
     with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
@@ -177,7 +183,7 @@ def test_only_changed_module_is_recompiled(tmp_path):
     ])
     compiled = []
 
-    def fake_run(command, cwd, timeout=180, input_text=None):
+    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
         if "-o" in command:
             output_index = command.index("-o") + 1
             Path(command[output_index]).write_bytes(b"olean")

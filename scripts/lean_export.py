@@ -23,7 +23,7 @@ class ExportError(RuntimeError):
     pass
 
 
-def run(command, cwd, timeout=180, input_text=None):
+def run(command, cwd, timeout=180, input_text=None, env=None):
     try:
         result = subprocess.run(
             [str(part) for part in command],
@@ -32,6 +32,7 @@ def run(command, cwd, timeout=180, input_text=None):
             encoding="utf-8",
             errors="replace",
             input=input_text,
+            env=env,
             check=False,
             timeout=timeout,
         )
@@ -168,7 +169,14 @@ def export_formalization(source):
     lake = lake_executable(support)
     validate_lean_tex(support, lake, lean_tex_config(support))
     validate_mathlib(support, lake, lake_requirement(support, "mathlib"))
-    cache = support / ".lake" / "formalization-cache"
+    cache = support / ".lake" / "formalization-cache" / "v2"
+    exported = export_snapshot(sources, support, lake, cache)
+    if semantic_sources(source) != sources:
+        raise ExportError("Semantic sources changed during export")
+    return exported
+
+
+def export_snapshot(sources, support, lake, cache):
     export_cache = cache / "exports" / f"{cache_key(support, sources, LEAN_EXPORT_SOURCE)}.txt"
     try:
         return parse_export(export_cache.read_text(encoding="utf-8"))
@@ -176,37 +184,26 @@ def export_formalization(source):
         pass
     run([lake, "build", "LeanTeX.Builtins"], support)
     lean = lake.with_name("lean.exe" if os.name == "nt" else "lean")
-    build_lib = support / ".lake" / "build" / "lib" / "lean"
-    build_lib.mkdir(parents=True, exist_ok=True)
-    for index, module in enumerate(SEMANTIC_FILES):
-        module_sources = sources[:index + 1]
-        module_cache = cache / "modules" / f"{cache_key(support, module_sources, module)}.olean"
-        output = build_lib / f"{module}.olean"
-        try:
-            write_cache(output, module_cache.read_bytes())
-            continue
-        except OSError:
-            pass
-        run(
-            [
-                lake,
-                "env",
-                lean,
-                f"--root={source}",
-                source / f"{module}.lean",
-                "-o",
-                output,
-            ],
-            support,
-        )
-        if output.exists() and semantic_sources(source)[:index + 1] == module_sources:
-            write_cache(module_cache, output.read_bytes())
-    result = run(
-        [lake, "env", lean, f"--root={support}", "--stdin"],
-        support,
-        input_text=LEAN_EXPORT_SOURCE,
-    )
+    env = os.environ.copy()
+    env.update(line.split("=", 1) for line in run([lake, "env"], support).stdout.splitlines() if "=" in line)
+    shared_lib = (support / ".lake/build/lib/lean").resolve()
+    dependency_paths = [p for p in env.get("LEAN_PATH", "").split(os.pathsep)
+                        if p and (support / p).resolve() != shared_lib]
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as workspace:
+        build = Path(workspace)
+        env["LEAN_PATH"] = os.pathsep.join([workspace, *dependency_paths])
+        for index, module in enumerate(SEMANTIC_FILES):
+            filename = build / f"{module}.lean"
+            filename.write_bytes(sources[index])
+            output = filename.with_suffix(".olean")
+            module_cache = cache / "modules" / f"{cache_key(support, sources[:index + 1], module)}.olean"
+            try:
+                output.write_bytes(module_cache.read_bytes())
+            except FileNotFoundError:
+                run([lean, f"--root={build}", filename, "-o", output], support, env=env)
+                write_cache(module_cache, output.read_bytes())
+        result = run([lean, f"--root={build}", "--stdin"], support, input_text=LEAN_EXPORT_SOURCE, env=env)
     exported = parse_export(result.stdout)
-    if semantic_sources(source) == sources:
-        write_cache(export_cache, result.stdout.encode("utf-8"))
+    write_cache(export_cache, result.stdout.encode("utf-8"))
     return exported

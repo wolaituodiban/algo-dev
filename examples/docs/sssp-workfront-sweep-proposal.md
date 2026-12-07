@@ -33,7 +33,7 @@
 
 |变量|符号|语义|
 |---|---|---|
-|路径|P|问题式(20)最优s→t路径|
+|路径|P|问题式(13)最优s→t路径|
 
 **中间变量表**
 
@@ -50,7 +50,7 @@ Algorithm P0: Dijkstra(G, s, t)
 
 1  d[s] ← 0
 2  parent[s] ← NIL
-3  for each v ∈ V \ {s} do d[v] ← +∞
+3  for each v ∈ V \ {s} do (d[v],parent[v]) ← (+∞,NIL)
 4  Q ← V
 5  while Q ≠ ∅ do
 6      u ← argmin_{v ∈ Q} d[v]
@@ -146,7 +146,7 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 
 1  d[s] ← 0
 2  parent[s] ← NIL
-3  for each v ∈ V \ {s} do d[v] ← +∞
+3  for each v ∈ V \ {s} do (d[v],parent[v]) ← (+∞,NIL)
 4  F ← {s}
 5  R_max ← |V| + 1
 6  r ← 0
@@ -163,7 +163,7 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 |---|---|---|---|---|
 |写起始距离（A0-L1）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
 |写起始父指针（A0-L2）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
-|初始化距离（A0-L3）|$O(1)$|≤ $\|V\|-1$ 顶点|平均：$O(\|V\|)$；最坏：$O(\|V\|)$|平均：$O(\|V\|)$；最坏：$O(\|V\|)$|
+|初始化其余顶点的距离和父指针（A0-L3）|$O(1)$|≤ $\|V\|-1$ 顶点|平均：$O(\|V\|)$；最坏：$O(\|V\|)$|平均：$O(\|V\|)$；最坏：$O(\|V\|)$|
 |初始化前沿（A0-L4）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
 |计算轮界（A0-L5）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
 |初始化轮号（A0-L6）|$O(1)$|每任务1次|平均：$O(1)$；最坏：$O(1)$|平均：$O(1)$；最坏：$O(1)$|
@@ -216,7 +216,7 @@ Algorithm A1: RelaxFrontier(G, d, parent, F)   Called by: A0-L9
 2  for each u ∈ F in parallel do
 3      for each (v,w) ∈ {(v,w) : (u,v,w) ∈ E} using nbr[thread_id()] for v do
 4          g ← d[u] + w
-5          old ← atomic_min((d[v],parent[v]), (g,u))
+5          atomically { old ← (d[v],parent[v]); if g < old.distance then (d[v],parent[v]) ← (g,u) }
 6          if g < old.distance then
 7              mark[v] ← true
 8  return CompactInto(nextF, {v ∈ V : mark[v] = true})
@@ -283,7 +283,7 @@ Algorithm A2: ReconstructPathImpl(parent, t)   Called by: A0-L12
 ### 6.0 WorkfrontSweep（Algorithm A0）
 
 6.01 健全性。P0返回路径P时，P是问题C1∧C2意义下的可行解（s→t简单路径）且
-长度 = d[t] = δ(s,t)；δ(s,v)/δ[v]/δ表示问题式(20)的最优距离及其向量。
+长度 = d[t] = δ(s,t)。以 v 为终点时，δ(s,v) 取问题式(13)最优路径的式(8)长度，无可行路径时取 +∞。δ[v] 表示该分量，δ 表示全体分量。
 
 6.011 P0定标论证（Dijkstra 1959；stage-proposal §6.2 D形）
 ⟹ P0 终止时 d = δ；父节点先于子节点定标 ⟹ parent 链无环。
@@ -326,8 +326,7 @@ P1沿父指针回溯得简单路径（问题C1∧C2）。
     - $s=s$
     - $t=t$
 
-6.04 最优性。输出为问题式(20) 精确最优：d[t] = δ(s,t)（6.042/6.043），
-回溯路径长度 = d[t]。
+6.04 最优性。由 6.042 和 6.043，回溯路径的式(8)长度等于 d[t] = δ(s,t)，满足问题式(13)。
 
 6.041 A0是Bellman–Ford的前沿剪枝：每轮松弛F中顶点的全部出边；
 F外顶点距离未变，其出边不能改进d，剪枝无损；同轮重复入队不影响结果

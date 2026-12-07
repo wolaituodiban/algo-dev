@@ -46,17 +46,8 @@ latex_pp_app_rules (const := ite)
         "\\begin{cases} " ++ t.latex.1 ++ " & " ++ c.latex.1 ++ " \\\\ " ++
         f.latex.1 ++ " & \\text{otherwise} \\end{cases}")
 
-latex_pp_app_rules (const := Or)
-  | _, #[left, right] => do
-      let a ← latexPP left
-      let b ← latexPP right
-      return a ++ LatexData.nonAssocOp " \\lor " 30 ++ b
-
-latex_pp_app_rules (const := And)
-  | _, #[left, right] => do
-      let a ← latexPP left
-      let b ← latexPP right
-      return a ++ LatexData.nonAssocOp " \\land " 35 ++ b
+def_latex_binop Or " \\lor " 32 .right
+def_latex_binop And " \\land " 35 .right
 
 latex_pp_rules (kind := proj)
   | Expr.proj typeName index struct => do

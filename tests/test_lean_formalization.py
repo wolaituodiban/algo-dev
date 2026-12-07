@@ -58,10 +58,11 @@ def test_lean_source_is_required(tmp_path):
 def test_check_restores_hand_edited_formulas(tmp_path):
     expected = target_document()
     edited = expected.replace(
-        "$$L(P)=",
-        "$$L(P)=0. \\tag{错}$$\n\n$$\\text{被手改的内容}=",
+        "L(D, []) = 0",
+        "L(D, []) = 99",
         1,
     )
+    assert edited != expected
     path, result = run_check(edited, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert path.read_text(encoding="utf-8") == expected

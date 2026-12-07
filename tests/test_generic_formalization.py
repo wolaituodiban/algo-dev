@@ -2,6 +2,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from scripts import lean_export
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_formalization.py"
@@ -150,3 +152,42 @@ def test_empty_structure_is_rejected(tmp_path):
     )
     assert result.returncode == 2
     assert "Empty structure" in result.stdout + result.stderr
+
+
+def test_interleaved_exports_keep_their_own_modules_and_cache(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    lake = lean_export.lake_executable(ROOT)
+    sources = tuple(SOURCE_FILES[name + ".lean"].encode() for name in lean_export.SEMANTIC_FILES)
+    strict = tuple(source.replace("≤ D.bound".encode(), b"< D.bound") for source in sources)
+    original_run = lean_export.run
+    nested = []
+
+    def overlap(command, *args, **kwargs):
+        if command[-1] == "--stdin" and not nested:
+            nested.append(None)
+            nested[0] = lean_export.export_snapshot(strict, ROOT, lake, cache)
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(lean_export, "run", overlap)
+    first = lean_export.export_snapshot(sources, ROOT, lake, cache)
+    for result, operator in [(first, r"\leq"), (nested[0], "<")]:
+        formula, = [value for category, _, value in result[1] if category == "Constraints"]
+        assert f"x(X) {operator} bound(D)" in formula
+    assert lean_export.export_snapshot(sources, ROOT, lake, cache) == first
+    assert lean_export.export_snapshot(strict, ROOT, lake, cache) == nested[0]
+
+
+def test_empty_domain_quantifier_scope(tmp_path):
+    source = tmp_path / "formalization"
+    source.mkdir()
+    document = tmp_path / "formalization.md"
+    rendered = []
+    for body in ["(∀ i : Fin 0, X.x + i.val ≤ D.bound) ∧ False", "∀ i : Fin 0, X.x + i.val ≤ D.bound ∧ False"]:
+        for name, content in SOURCE_FILES.items():
+            (source / name).write_text(content.replace("X.x ≤ D.bound", body), encoding="utf-8")
+        document.write_text(DOCUMENT, encoding="utf-8")
+        subprocess.run([sys.executable, SCRIPT, document], cwd=ROOT, check=True)
+        rendered.append(document.read_text(encoding="utf-8"))
+    assert r"(\forall i" in rendered[0]
+    assert r"(\forall i" not in rendered[1]
+    assert rendered[0] != rendered[1]

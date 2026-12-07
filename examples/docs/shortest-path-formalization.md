@@ -90,7 +90,9 @@ Adjacent(D, u :: v :: vs) ⇔ E(D, u, v) \\
 精确含义：路径不重复经过顶点，且全部顶点均来自给定枚举。
 
 $$C1(X) ⇔ Nodup(P(X)) \\
-\land Sublist(P(X), val(vertices(D))). \tag{10}$$
+\land \\
+\forall v : V_{D},\ v \in P(X) \\
+\implies v \in val(vertices(D)). \tag{10}$$
 
 术语：路径约束 C2
 
