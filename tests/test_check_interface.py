@@ -468,11 +468,36 @@ def test_unknown_algorithm_is_rejected_when_proposal_has_no_declarations(tmp_pat
     assert "ALGORITHM_UNKNOWN" in result.stdout
 
 
-def test_duplicate_algorithm_source_is_rejected(tmp_path):
-    document = VALID_DOCUMENT.replace("A0 EvaluatePath", "A1 HasDuplicatePrefix", 1)
+@pytest.mark.parametrize("record", [
+    "|A0 EvaluatePath|开始|stdout|<状态>|状态文本|1 条|",
+    "|A0 EvaluatePath|完成|stderr|<状态>|状态文本|1 条|",
+    "|A0 EvaluatePath|完成|stdout|status=<状态>|状态文本|1 条|",
+    "|A0 EvaluatePath|完成|stdout|<状态>|状态编号|1 条|",
+    "|A0 EvaluatePath|完成|stdout|<状态>|状态文本|每轮1条|",
+], ids=["event", "stream", "format", "content", "frequency"])
+def test_same_algorithm_allows_distinct_stream_records(record, tmp_path):
+    document = VALID_DOCUMENT.replace(
+        "|A0 EvaluatePath|全部调用|—|无|—|0 条|",
+        "|A0 EvaluatePath|完成|stdout|<状态>|状态文本|1 条|",
+        1,
+    )
+    result = run_check(tmp_path, document + record + "\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith("OK ")
+
+
+@pytest.mark.parametrize("source", ["A0 EvaluatePath", "CLI"])
+@pytest.mark.parametrize("padded", [False, True])
+def test_duplicate_stream_record_is_rejected(source, padded, tmp_path):
+    record = next(line for line in VALID_DOCUMENT.splitlines() if line.startswith(f"|{source}|"))
+    if padded:
+        record = "| " + " | ".join(record.strip("|").split("|")) + " |"
+    document = VALID_DOCUMENT + record + "\n"
     result = run_check(tmp_path, document)
     assert result.returncode == 1
-    assert "ALGORITHM_DUPLICATE" in result.stdout
+    diagnostics = result.stdout.splitlines()
+    assert len(diagnostics) == 1
+    assert diagnostics[0].startswith("STREAM_DUPLICATE ")
 
 
 def test_every_declared_algorithm_must_be_listed(tmp_path):

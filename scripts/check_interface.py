@@ -506,7 +506,7 @@ def check_algorithm_sources(
     """Compare standard-stream A sources with the proposal.
 
     方案锚点：§1.4。
-    输入：标准流行和方案声明；输出：诊断列表；主要逻辑：核对未知、错名、重复及漏列。
+    输入：标准流行和方案声明；输出：诊断列表；主要逻辑：核对未知、错名及漏列。
     """
 
     errors = []
@@ -523,8 +523,6 @@ def check_algorithm_sources(
             continue
         algorithm = f"A{match.group(1)}"
         name = match.group(2)
-        if algorithm in seen:
-            errors.append(diagnostic(path, line, "ALGORITHM_DUPLICATE", algorithm))
         seen.add(algorithm)
         if algorithm not in declared:
             errors.append(diagnostic(path, line, "ALGORITHM_UNKNOWN", algorithm))
@@ -577,6 +575,7 @@ def check_streams(
             "STREAM_CONTENT",
             "only one proposal reference and one standard-stream table are allowed",
         ))
+    seen_records = set()
     for line, cells in table.rows:
         if len(cells) != 6:
             errors.append(diagnostic(path, line, "STREAM_ROW", "expected six cells"))
@@ -586,6 +585,10 @@ def check_streams(
         if any(not cell for cell in cells):
             errors.append(diagnostic(path, line, "STREAM_ROW", "expected six nonempty cells"))
             continue
+        record = tuple(cells)
+        if record in seen_records:
+            errors.append(diagnostic(path, line, "STREAM_DUPLICATE", "duplicate standard-stream record"))
+        seen_records.add(record)
         if cells[0] != "CLI" and ALGORITHM.fullmatch(cells[0]) is None:
             errors.append(diagnostic(path, line, "STREAM_ROW", "expected CLI or A编号 名称"))
     if declared is not None:
