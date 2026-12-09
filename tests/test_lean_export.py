@@ -33,6 +33,23 @@ def isolated_support(tmp_path):
     return support
 
 
+def fake_lake_build(command, cwd):
+    targets = [
+        target
+        for module in lean_export.SEMANTIC_FILES
+        for target in (module, f"+{module}:olean")
+        if target in command
+    ]
+    if "build" not in command:
+        return []
+    for target in targets:
+        module = target.removeprefix("+").split(":", 1)[0]
+        artifact = Path(cwd) / ".lake" / "build" / "lib" / "lean" / f"{module}.olean"
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_bytes(b"olean")
+    return targets
+
+
 def test_export_allows_any_positive_constraint_count(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
@@ -47,6 +64,7 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
     ])
 
     def fake_run(command, cwd, timeout=180, input_text=None, env=None):
+        fake_lake_build(command, cwd)
         if "-o" in command:
             Path(command[-1]).write_bytes(b"olean")
         if "--stdin" in command:
@@ -118,6 +136,7 @@ def test_export_does_not_install_or_update_dependencies(tmp_path):
 
     def fake_run(command, cwd, timeout=180, input_text=None, env=None):
         commands.append([str(part) for part in command])
+        fake_lake_build(command, cwd)
         if "-o" in command:
             Path(command[-1]).write_bytes(b"olean")
         if "--stdin" in command:
@@ -153,6 +172,7 @@ def test_identical_successful_export_is_reused(tmp_path):
 
     def fake_run(command, cwd, timeout=180, input_text=None, env=None):
         commands.append(command)
+        fake_lake_build(command, cwd)
         if "-o" in command:
             Path(command[-1]).write_bytes(b"olean")
         return SimpleNamespace(stdout=output if "--stdin" in command else "")
@@ -171,7 +191,7 @@ def test_identical_successful_export_is_reused(tmp_path):
     assert len(commands) == command_count
 
 
-def test_only_changed_module_is_recompiled(tmp_path):
+def test_lake_builds_only_missing_modules_in_one_command(tmp_path):
     source = make_semantic_input(tmp_path)
     output = "\n".join([
         "SYMBOLS\tG\tP\tL\tC1\tP^*",
@@ -181,13 +201,17 @@ def test_only_changed_module_is_recompiled(tmp_path):
         "FORMULA\tConstraints\tC1\tC1",
         "FORMULA\tObjective\tP^*\tP^*",
     ])
-    compiled = []
+    builds = []
+    direct_compiles = []
 
     def fake_run(command, cwd, timeout=180, input_text=None, env=None):
+        command = [str(part) for part in command]
+        targets = fake_lake_build(command, cwd)
+        if targets:
+            builds.append(targets)
         if "-o" in command:
-            output_index = command.index("-o") + 1
-            Path(command[output_index]).write_bytes(b"olean")
-            compiled.append(Path(command[output_index - 2]).stem)
+            direct_compiles.append(command)
+            Path(command[-1]).write_bytes(b"olean")
         return SimpleNamespace(stdout=output if "--stdin" in command else "")
 
     with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
@@ -198,8 +222,14 @@ def test_only_changed_module_is_recompiled(tmp_path):
         mock.patch.object(lean_export, "validate_mathlib"), \
         mock.patch.object(lean_export, "run", side_effect=fake_run):
         lean_export.export_formalization(source)
-        assert compiled == ["Given", "Decision", "Derived", "Constraints", "Objective"]
-        compiled.clear()
+        expected = [f"+{module}:olean" for module in lean_export.SEMANTIC_FILES]
+        assert builds == [expected]
+        builds.clear()
         (source / "Objective.lean").write_text("changed", encoding="utf-8")
         lean_export.export_formalization(source)
-    assert compiled == ["Objective"]
+        assert builds == [["+Objective:olean"]]
+        builds.clear()
+        (source / "Derived.lean").write_text("changed", encoding="utf-8")
+        lean_export.export_formalization(source)
+    assert builds == [["+Derived:olean", "+Constraints:olean", "+Objective:olean"]]
+    assert not direct_compiles

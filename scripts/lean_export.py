@@ -192,17 +192,37 @@ def export_snapshot(sources, support, lake, cache):
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as workspace:
         build = Path(workspace)
-        env["LEAN_PATH"] = os.pathsep.join([workspace, *dependency_paths])
+        build_lib = build / ".lake" / "build" / "lib" / "lean"
+        build_lib.mkdir(parents=True)
+        missing = []
+        module_caches = {}
         for index, module in enumerate(SEMANTIC_FILES):
-            filename = build / f"{module}.lean"
-            filename.write_bytes(sources[index])
-            output = filename.with_suffix(".olean")
             module_cache = cache / "modules" / f"{cache_key(support, sources[:index + 1], module)}.olean"
+            module_caches[module] = module_cache
             try:
-                output.write_bytes(module_cache.read_bytes())
+                (build_lib / f"{module}.olean").write_bytes(module_cache.read_bytes())
             except FileNotFoundError:
-                run([lean, f"--root={build}", filename, "-o", output], support, env=env)
-                write_cache(module_cache, output.read_bytes())
+                (build / f"{module}.lean").write_bytes(sources[index])
+                missing.append(module)
+        if missing:
+            roots = ", ".join(f'"{module}"' for module in missing)
+            config = (support / "lakefile.toml").read_text(encoding="utf-8").replace(
+                "defaultTargets = []",
+                f'defaultTargets = []\nbuildDir = "{(build_lib.parent.parent).as_posix()}"',
+                1,
+            )
+            config += f'\n[[lean_lib]]\nname = "Formalization"\nsrcDir = "{build.as_posix()}"\nroots = [{roots}]\n'
+            lakefile = build / "lakefile.toml"
+            lakefile.write_text(config, encoding="utf-8")
+            targets = [f"+{module}:olean" for module in missing]
+            run(
+                [lake, "--keep-toolchain", "--dir", support, "--file", lakefile, "build", *targets],
+                build,
+                env=env,
+            )
+            for module in missing:
+                write_cache(module_caches[module], (build_lib / f"{module}.olean").read_bytes())
+        env["LEAN_PATH"] = os.pathsep.join([str(build_lib), *dependency_paths])
         result = run([lean, f"--root={build}", "--stdin"], support, input_text=LEAN_EXPORT_SOURCE, env=env)
     exported = parse_export(result.stdout)
     write_cache(export_cache, result.stdout.encode("utf-8"))
