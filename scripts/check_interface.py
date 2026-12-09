@@ -73,7 +73,7 @@ def diagnostic(path: Path, line: int, code: str, message: str) -> str:
     """Format one stdout diagnostic.
 
     方案锚点：§1.4。
-    输入：文档路径、行号、诊断码和说明；输出：诊断字符串；主要逻辑：统一拼接定位信息。
+    输入：文档路径、行号、违规码和说明；输出：违规字符串；主要逻辑：统一拼接定位信息。
     """
 
     return f"{code} {path}: line {line}: {message}"
@@ -83,7 +83,7 @@ def chapter_errors(path: Path, ordered: list) -> list[str]:
     """Check the fixed five-chapter whitelist.
 
     方案锚点：§1.4。
-    输入：路径和二级章节列表；输出：诊断列表；主要逻辑：分别核对缺失、额外、重复及顺序。
+    输入：路径和二级章节列表；输出：违规列表；主要逻辑：分别核对缺失、额外、重复及顺序。
     """
 
     errors = []
@@ -113,7 +113,7 @@ def parse_table(
     """Parse a table at one exact position.
 
     方案锚点：§1.4。
-    输入：章内行、位置、表头和诊断前缀；输出：表格与诊断；主要逻辑：核对表头、分隔行及数据列数。
+    输入：章内行、位置、表头和违规前缀；输出：表格与违规；主要逻辑：核对表头、分隔行及数据列数。
     """
 
     errors = []
@@ -155,7 +155,7 @@ def parse_parameter_table(
     """Parse the chapter-one parameter table.
 
     方案锚点：§1.4。
-    输入：接口章行和表格位置；输出：表格、参数必填映射及诊断；主要逻辑：核对三列及必填取值。
+    输入：接口章行和表格位置；输出：表格、参数必填映射及违规；主要逻辑：核对三列及必填取值。
     """
 
     table, errors = parse_table(lines, position, heading_line, PARAMETER_HEADER, "PARAMETER", path)
@@ -186,7 +186,7 @@ def parse_interface_chapter(
     """Parse the sole CLI fence and parameter table.
 
     方案锚点：§1.4。
-    输入：第一章文本、标题行号和路径；输出：命令、参数表及诊断；主要逻辑：拒绝其他内容块。
+    输入：第一章文本、标题行号和路径；输出：命令、参数表及违规；主要逻辑：拒绝其他内容块。
     """
 
     lines = segment.splitlines()
@@ -213,7 +213,7 @@ def command_tokens(command: str, path: Path, line: int) -> tuple[list[str], list
     """Tokenize one documented command without a shell.
 
     方案锚点：§1.4。
-    输入：围栏命令、路径和行号；输出：参数向量及诊断；主要逻辑：合并续行并拒绝多条命令。
+    输入：围栏命令、路径和行号；输出：参数向量及违规；主要逻辑：合并续行并拒绝多条命令。
     """
 
     continued = re.sub(r"(?:\\|`|\^)\r?\n[ \t]*", " ", command.strip())
@@ -429,7 +429,7 @@ def compare_parameters(
     """Compare table, command, and actual CLI interfaces.
 
     方案锚点：§1.4。
-    输入：三份参数必填映射；输出：诊断列表；主要逻辑：核对集合及必填性双向一致。
+    输入：三份参数必填映射；输出：违规列表；主要逻辑：核对集合及必填性双向一致。
     """
 
     errors = []
@@ -454,7 +454,7 @@ def check_cli(
     """Execute and compare the real command help.
 
     方案锚点：§1.4。
-    输入：路径、命令行、命令文本和参数表；输出：诊断列表；主要逻辑：解析命令、帮助并执行三方比较。
+    输入：路径、命令行、命令文本和参数表；输出：违规列表；主要逻辑：解析命令、帮助并执行三方比较。
     """
 
     tokens, errors = command_tokens(command, path, line)
@@ -506,7 +506,7 @@ def check_algorithm_sources(
     """Compare standard-stream A sources with the proposal.
 
     方案锚点：§1.4。
-    输入：标准流行和方案声明；输出：诊断列表；主要逻辑：核对未知、错名及漏列。
+    输入：标准流行和方案声明；输出：违规列表；主要逻辑：核对未知、错名及漏列。
     """
 
     errors = []
@@ -544,7 +544,7 @@ def check_streams(
     """Check chapter five and its referenced proposal.
 
     方案锚点：§1.4。
-    输入：第五章文本、文档类型和路径；输出：诊断列表；主要逻辑：解析引用、六列表及 A 过程。
+    输入：第五章文本、文档类型和路径；输出：违规列表；主要逻辑：解析引用、六列表及 A 过程。
     """
 
     lines = segment.splitlines()
