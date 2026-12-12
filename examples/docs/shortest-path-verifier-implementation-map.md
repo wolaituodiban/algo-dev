@@ -13,7 +13,8 @@ dataclass：`../verifier/shortest_path_verifier_example.py::EvaluatePathResult`
 | 输入 | 边权 | `weights` |
 | 输入 | 候选路径 | `path` |
 | 输出 | 路径长度 | `length` |
-| 输出 | 约束判定 | `constraint_satisfied` |
+| 输出 | 简单路径判定 | `c1_satisfied` |
+| 输出 | 端点及邻接判定 | `c2_satisfied` |
 | 输出 | 无候选状态 | `no_candidate` |
 
 | 试金石 | 单元测试 |

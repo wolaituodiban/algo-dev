@@ -14,11 +14,9 @@ python examples/interface_cli_example.py solve --graph <图文件> --output <候
 
 ## 2. 输入
 
-|图文件字段|含义|
-|---|---|
-|`vertex_count`|顶点数，整数，范围为 1 至 100000。顶点编号从 0 至 `vertex_count - 1`。|
-|`edges`|有向边数组，至多 1000000 项。每项为 `[起点编号, 终点编号, 长度]`，长度为有限非负数，单位为米。同一有序顶点对只出现一次。|
-|`source`、`target`|起点、终点的顶点编号，允许相等。|
+图文件按[验证器接口第 2 章](shortest-path-verifier-interface.md#2-输入)提供 `vertex_count`、
+`edges`、`source` 和 `target`。单独求解可省略 `non_edge_weights`。
+若需将同一图文件送验，请补齐该数组。求解器仅使用真实边。
 
 ## 3. 输出文件
 
@@ -26,7 +24,7 @@ python examples/interface_cli_example.py solve --graph <图文件> --output <候
 
 |候选文件字段|含义|
 |---|---|
-|`path`|最短简单路径的顶点编号数组，从起点到终点。同长时可返回任意一条。起终点相同则返回单个顶点，不可达则返回空数组。|
+|`path`|按[问题式(13)](shortest-path-formalization.md#25-优化目标)任选一条最优路径，格式见第 2 章引用的候选文件。起终点相同则返回单个顶点，不可达则返回空数组。|
 
 ## 4. 最小输入输出示例
 

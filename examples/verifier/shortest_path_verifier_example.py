@@ -1,12 +1,37 @@
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Collection, Mapping, Sequence, Set
 from dataclasses import dataclass
 
 from typeguard import typechecked
 
 
-WeightedGraph = Mapping[int, Set[int]]
 EdgeWeights = Mapping[tuple[int, int], int | float]
 CandidatePath = Sequence[int]
+
+
+def require_vertex(vertex: object, vertices: Collection[int]) -> None:
+    """核对 A0 的顶点域，非整数或不在给定枚举中的编号报错。"""
+    if type(vertex) is not int or vertex not in vertices:
+        raise ValueError(f"无效的顶点编号 {vertex!r}")
+
+
+@dataclass(frozen=True)
+class WeightedGraph:
+    """A0 的 G 以 adjacency 的键枚举 V，值为出邻点集合，source、target 对应 s、t。"""
+
+    adjacency: Mapping[int, Set[int]]
+    source: int
+    target: int
+
+    def __post_init__(self) -> None:
+        """核对 A0 给定图中的起终点与邻接关系，端点须属于 V。"""
+        require_vertex(self.source, self.adjacency)
+        require_vertex(self.target, self.adjacency)
+        for vertex, neighbors in self.adjacency.items():
+            require_vertex(vertex, self.adjacency)
+            if not isinstance(neighbors, Set):
+                raise ValueError("出邻点须为集合")
+            for neighbor in neighbors:
+                require_vertex(neighbor, self.adjacency)
 
 
 @dataclass(frozen=True)
@@ -16,8 +41,9 @@ class HasDuplicatePrefixResult:
 
 @dataclass(frozen=True)
 class EvaluatePathResult:
-    length: int | float | None
-    constraint_satisfied: bool
+    length: int | float
+    c1_satisfied: bool
+    c2_satisfied: bool
     no_candidate: bool
 
 
@@ -40,33 +66,34 @@ def evaluate_path(
     weights: EdgeWeights,
     path: CandidatePath,
 ) -> EvaluatePathResult:
-    """A0 EvaluatePath。顺序累加边权并检查前缀重复，返回长度、C1 判定和无候选标记。
+    """A0 EvaluatePath。按相邻顶点对累加长度，分别返回 C1、C2 判定及无候选标记。
 
-    graph 按顶点存储出邻点集合。weights 将有向边映射到非负米值。
-    path 是整数顶点序列。无候选时长度为 None。
+    path 为 graph 中的整数顶点序列。weights 给出所有有序对的米值，实边权非负。
     """
     no_candidate = not path
     if no_candidate:
         return EvaluatePathResult(
-            length=None,
-            constraint_satisfied=False,
-            no_candidate=True,
+            length=0,
+            c1_satisfied=True,
+            c2_satisfied=False,
+            no_candidate=no_candidate,
         )
 
+    require_vertex(path[0], graph.adjacency)
     length = 0
+    c2_satisfied = path[0] == graph.source and path[-1] == graph.target
     duplicate = False
     last_index = len(path) - 1
     for index in range(last_index):
         start, end = path[index], path[index + 1]
-        if end not in graph.get(start, ()):
-            raise ValueError(f"图中不存在有向边 ({start}, {end})")
+        require_vertex(end, graph.adjacency)
         length += weights[start, end]
+        c2_satisfied = c2_satisfied and end in graph.adjacency[start]
         duplicate = duplicate or has_duplicate_prefix(path, index).duplicate
-    if path[last_index] not in graph:
-        raise ValueError(f"图中不存在顶点 {path[last_index]}")
     duplicate = duplicate or has_duplicate_prefix(path, last_index).duplicate
     return EvaluatePathResult(
         length=length,
-        constraint_satisfied=not duplicate,
-        no_candidate=False,
+        c1_satisfied=not duplicate,
+        c2_satisfied=c2_satisfied,
+        no_candidate=no_candidate,
     )

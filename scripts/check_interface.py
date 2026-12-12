@@ -1,6 +1,5 @@
 """Check interface documents, real CLI help, and proposal algorithm references."""
 
-import argparse
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -10,11 +9,13 @@ import sys
 
 if __package__:
     from .check_proposal import (
+        chapter_order_errors,
         chapters,
         document_line_length_errors,
         parse_code_fence,
         proposal_kind,
         relative_path,
+        run_document_checks,
         skip_blank_lines,
         split_document,
         split_sections,
@@ -23,11 +24,13 @@ if __package__:
     )
 else:
     from check_proposal import (
+        chapter_order_errors,
         chapters,
         document_line_length_errors,
         parse_code_fence,
         proposal_kind,
         relative_path,
+        run_document_checks,
         skip_blank_lines,
         split_document,
         split_sections,
@@ -86,20 +89,7 @@ def chapter_errors(path: Path, ordered: list) -> list[str]:
     输入：路径和二级章节列表；输出：违规列表；主要逻辑：分别核对缺失、额外、重复及顺序。
     """
 
-    errors = []
-    titles = [section.title for section in ordered]
-    for title in REQUIRED_CHAPTERS:
-        if title not in titles:
-            errors.append(f"MISSING {path}: {title}")
-    for section in ordered:
-        if section.title not in REQUIRED_CHAPTERS:
-            errors.append(f"EXTRA {path}: line {section.line}: {section.title}")
-    for title in set(titles):
-        if titles.count(title) > 1:
-            errors.append(f"EXTRA {path}: duplicate chapter: {title}")
-    if titles != list(REQUIRED_CHAPTERS):
-        errors.append(f"ORDER {path}: chapter order does not match the whitelist")
-    return errors
+    return chapter_order_errors(path, ordered, REQUIRED_CHAPTERS)
 
 
 def parse_table(
@@ -643,14 +633,7 @@ def main() -> int:
     输入：一个或多个接口路径；输出：合并退出码；主要逻辑：逐份检查并取最大状态码。
     """
 
-    sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("documents", nargs="+", type=Path)
-    args = parser.parse_args()
-    status = 0
-    for path in args.documents:
-        status = max(status, check_file(path))
-    return status
+    return run_document_checks(__doc__, check_file)
 
 
 if __name__ == "__main__":

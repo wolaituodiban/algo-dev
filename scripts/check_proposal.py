@@ -3,7 +3,7 @@
 import argparse
 import ast
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -130,6 +130,21 @@ def chapters(root: Section) -> list[Section]:
 
     visit(root)
     return result
+
+
+def chapter_order_errors(path: Path, ordered: list[Section], required: tuple[str, ...]) -> list[str]:
+    """Report missing, unexpected, duplicate and misplaced chapters in diagnostic order."""
+    titles = [section.title for section in ordered]
+    errors = [f"MISSING {path}: {title}" for title in required if title not in titles]
+    for section in ordered:
+        if section.title not in required:
+            errors.append(f"EXTRA {path}: line {section.line}: {section.title}")
+    for title in set(titles):
+        if titles.count(title) > 1:
+            errors.append(f"EXTRA {path}: duplicate chapter: {title}")
+    if titles != list(required):
+        errors.append(f"ORDER {path}: chapter order does not match the whitelist")
+    return errors
 
 
 def split_document(text: str, sections: list[Section]) -> list[str]:
@@ -1808,24 +1823,10 @@ def check_file(path: Path) -> int:
     for error in line_errors:
         print(error)
     ordered = chapters(root)
-    present = {section.title for section in ordered}
-    status = 1 if line_errors else 0
-    for title in REQUIRED_CHAPTERS:
-        if title not in present:
-            print(f"MISSING {path}: {title}")
-            status = 1
-    for section in ordered:
-        if section.title not in REQUIRED_CHAPTERS:
-            print(f"EXTRA {path}: line {section.line}: {section.title}")
-            status = 1
-    titles = [section.title for section in ordered]
-    for title in set(titles):
-        if titles.count(title) > 1:
-            print(f"EXTRA {path}: duplicate chapter: {title}")
-            status = 1
-    if titles != list(REQUIRED_CHAPTERS):
-        print(f"ORDER {path}: chapter order does not match the whitelist")
-        status = 1
+    errors = chapter_order_errors(path, ordered, REQUIRED_CHAPTERS)
+    for error in errors:
+        print(error)
+    status = int(bool(line_errors or errors))
     segments = split_document(text, ordered)
     if len(segments) != 8:
         print(f"SEGMENTS {path}: expected 8 segments, got {len(segments)}")
@@ -1879,15 +1880,17 @@ def check_file(path: Path) -> int:
     return status
 
 
-def main() -> int:
+def run_document_checks(description: str | None, check: Callable[[Path], int]) -> int:
+    """Check every input in argument order and return the highest exit status."""
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("documents", nargs="+", type=Path)
     args = parser.parse_args()
-    status = 0
-    for path in args.documents:
-        status = max(status, check_file(path))
-    return status
+    return max(map(check, args.documents), default=0)
+
+
+def main() -> int:
+    return run_document_checks(__doc__, check_file)
 
 
 if __name__ == "__main__":

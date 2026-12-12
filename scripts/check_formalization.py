@@ -1,6 +1,5 @@
 """Regenerate Lean-backed problem formalizations and check their structure."""
 
-import argparse
 from pathlib import Path
 import re
 import sys
@@ -8,14 +7,14 @@ import sys
 if __package__:
     from .lean_export import ExportError, export_formalization
     from .check_proposal import (
-        chapters, document_line_length_errors, normalize_pseudocode_text, split_sections,
-        valid_preamble, variable_symbol_parts,
+        chapter_order_errors, chapters, document_line_length_errors, normalize_pseudocode_text,
+        run_document_checks, split_sections, valid_preamble, variable_symbol_parts,
     )
 else:
     from lean_export import ExportError, export_formalization
     from check_proposal import (
-        chapters, document_line_length_errors, normalize_pseudocode_text, split_sections,
-        valid_preamble, variable_symbol_parts,
+        chapter_order_errors, chapters, document_line_length_errors, normalize_pseudocode_text,
+        run_document_checks, split_sections, valid_preamble, variable_symbol_parts,
     )
 
 
@@ -41,25 +40,10 @@ MEANING_PREFIX = "精确含义："
 
 
 def check_chapters(path, ordered):
-    status = 0
-    present = {section.title for section in ordered}
-    for title in REQUIRED_CHAPTERS:
-        if title not in present:
-            print(f"MISSING {path}: {title}")
-            status = 1
-    for section in ordered:
-        if section.title not in REQUIRED_CHAPTERS:
-            print(f"EXTRA {path}: line {section.line}: {section.title}")
-            status = 1
-    titles = [section.title for section in ordered]
-    for title in set(titles):
-        if titles.count(title) > 1:
-            print(f"EXTRA {path}: duplicate chapter: {title}")
-            status = 1
-    if titles != list(REQUIRED_CHAPTERS):
-        print(f"ORDER {path}: chapter order does not match the whitelist")
-        status = 1
-    return status
+    errors = chapter_order_errors(path, ordered, REQUIRED_CHAPTERS)
+    for error in errors:
+        print(error)
+    return int(bool(errors))
 
 
 def compact_math_whitespace(value):
@@ -362,15 +346,8 @@ def check_file(path):
     return status
 
 
-def main():
-    sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("documents", nargs="+", type=Path)
-    args = parser.parse_args()
-    status = 0
-    for path in args.documents:
-        status = max(status, check_file(path))
-    return status
+def main() -> int:
+    return run_document_checks(__doc__, check_file)
 
 
 if __name__ == "__main__":

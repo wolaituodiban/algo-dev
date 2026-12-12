@@ -14,12 +14,18 @@ python examples/interface_cli_example.py verify --graph <图文件> --candidate 
 
 ## 2. 输入
 
-|文件|字段及含义|
+|图文件字段|含义|
 |---|---|
-|图文件|使用[求解器接口第 2 章](shortest-path-solver-interface.md#2-输入)的图格式。|
-|候选文件|读取[求解器接口第 3 章](shortest-path-solver-interface.md#3-输出文件)的 `path` 数组。空数组表示无候选。|
+|`vertex_count`|顶点数，整数，范围为 1 至 100000。顶点编号从 0 至 `vertex_count - 1`。|
+|`edges`|有向边数组，至多 1000000 项。每项为 `[起点编号, 终点编号, 长度]`，长度为有限非负数，单位为米。|
+|`source`、`target`|起点、终点的顶点编号，允许相等。|
+|`non_edge_weights`|必填数组。每项为 `[起点编号, 终点编号, 权重]`，权重为有限数，单位为米，允许负值。|
 
-非空候选须从给定起点到终点，且每个相邻顶点对须有对应有向边。候选中重复出现的顶点由约束 C1 判定。
+为表示[问题式(4)](shortest-path-formalization.md#21-给定)，每个有序顶点对在两表中合计恰好出现一次。
+缺少自环时，`(v,v)` 也要列入 `non_edge_weights`。非边权重参与长度计算，不产生邻接关系。
+
+候选文件的 `path` 字段是按行走顺序排列的图内顶点编号数组，允许为空。
+约束是否成立由验证结果给出。
 
 ## 3. 输出文件
 
@@ -27,12 +33,24 @@ python examples/interface_cli_example.py verify --graph <图文件> --candidate 
 
 |验证结果文件字段|含义|
 |---|---|
-|`length_m`|候选路径经过的各条边长度之和，单位为米。单顶点路径为 0，无候选时为 `null`。|
-|`constraints.C1`|非空候选的顶点互不相同时为 `true`。有重复顶点或无候选时为 `false`。|
+|`length_m`|[问题式(8)](shortest-path-formalization.md#23-辅助定义)的值，单位为米。|
+|`constraints.C1`、`constraints.C2`|[问题约束](shortest-path-formalization.md#24-约束)各自的布尔判定。|
+|`no_candidate`|`path` 为空数组时为 `true`，否则为 `false`。|
 
 ## 4. 最小输入输出示例
 
-沿用[求解器最小示例](shortest-path-solver-interface.md#4-最小输入输出示例)的 `graph.json` 和 `path.json`。
+`graph.json`
+
+```json
+{"vertex_count":2,"source":0,"target":1,"edges":[[0,1,2]],
+ "non_edge_weights":[[0,0,1],[1,0,7],[1,1,3]]}
+```
+
+`path.json`
+
+```json
+{"path":[0,1]}
+```
 
 ```text
 python examples/interface_cli_example.py verify --graph graph.json --candidate path.json --output verdict.json
@@ -41,7 +59,7 @@ python examples/interface_cli_example.py verify --graph graph.json --candidate p
 `verdict.json`
 
 ```json
-{"length_m":2,"constraints":{"C1":true}}
+{"length_m":2,"constraints":{"C1":true,"C2":true},"no_candidate":false}
 ```
 
 ## 5. 标准流与退出码
@@ -52,7 +70,7 @@ python examples/interface_cli_example.py verify --graph graph.json --candidate p
 |---|---|---|---|---|---|
 |CLI|全部调用|stdin|无|—|0 条|
 |CLI|全部调用|stdout|无|—|0 条|
-|CLI|写出验证结果文件，含 C1 不满足或无候选（退出码 0）|—|无|—|0 条|
+|CLI|写出验证结果文件，含约束不满足或无候选（退出码 0）|—|无|—|0 条|
 |CLI|参数或输入文件不符合第 1、2 章（退出码 2）|stderr|`验证输入错误 <原因>`，一行|`<原因>` 为单行 JSON 字符串。|每次失败 1 条|
 |CLI|验证失败或结果文件写入失败（退出码 1）|stderr|`验证运行失败 <原因>`，一行|`<原因>` 为单行 JSON 字符串。|每次失败 1 条|
 |A0 EvaluatePath|全部调用|—|无|—|0 条|

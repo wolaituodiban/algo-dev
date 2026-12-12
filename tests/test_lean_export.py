@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -50,26 +51,29 @@ def fake_lake_build(command, cwd):
     return targets
 
 
-def test_export_allows_any_positive_constraint_count(tmp_path):
-    source = make_semantic_input(tmp_path)
+@contextmanager
+def simulated_export(tmp_path, constraints=("C1",)):
+    """Capture the exporter's commands while simulating the requested Lean modules."""
     output = "\n".join([
-        "SYMBOLS\tG\tP\tL\tC1\tC2\tC3\tP^*",
+        "\t".join(["SYMBOLS", "G", "P", "L", *constraints, "P^*"]),
         "FORMULA\tGiven\tG\tG",
         "FORMULA\tDecision\tP\tP",
         "FORMULA\tDerived\tL\tL",
-        "FORMULA\tConstraints\tC1\tC1",
-        "FORMULA\tConstraints\tC2\tC2",
-        "FORMULA\tConstraints\tC3\tC3",
+        *(f"FORMULA\tConstraints\t{name}\t{name}" for name in constraints),
         "FORMULA\tObjective\tP^*\tP^*",
     ])
+    log = SimpleNamespace(commands=[], builds=[], direct_compiles=[])
 
     def fake_run(command, cwd, timeout=180, input_text=None, env=None):
-        fake_lake_build(command, cwd)
+        command = [str(part) for part in command]
+        log.commands.append(command)
+        targets = fake_lake_build(command, cwd)
+        if targets:
+            log.builds.append(targets)
         if "-o" in command:
+            log.direct_compiles.append(command)
             Path(command[-1]).write_bytes(b"olean")
-        if "--stdin" in command:
-            return SimpleNamespace(stdout=output)
-        return SimpleNamespace(stdout="")
+        return SimpleNamespace(stdout=output if "--stdin" in command else "")
 
     with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
         mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
@@ -78,6 +82,12 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
         mock.patch.object(lean_export, "validate_lean_tex"), \
         mock.patch.object(lean_export, "validate_mathlib"), \
         mock.patch.object(lean_export, "run", side_effect=fake_run):
+        yield log
+
+
+def test_export_allows_any_positive_constraint_count(tmp_path):
+    source = make_semantic_input(tmp_path)
+    with simulated_export(tmp_path, constraints=("C1", "C2", "C3")):
         _, formulas, _ = lean_export.export_formalization(source)
     assert [formula for category, _, formula in formulas if category == "Constraints"] == [
         "C1",
@@ -124,34 +134,9 @@ def test_semantic_directory_rejects_an_additional_file(tmp_path):
 
 def test_export_does_not_install_or_update_dependencies(tmp_path):
     source = make_semantic_input(tmp_path)
-    output = "\n".join([
-        "SYMBOLS\tG\tP\tL\tC1\tP^*",
-        "FORMULA\tGiven\tG\tG",
-        "FORMULA\tDecision\tP\tP",
-        "FORMULA\tDerived\tL\tL",
-        "FORMULA\tConstraints\tC1\tC1",
-        "FORMULA\tObjective\tP^*\tP^*",
-    ])
-    commands = []
-
-    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
-        commands.append([str(part) for part in command])
-        fake_lake_build(command, cwd)
-        if "-o" in command:
-            Path(command[-1]).write_bytes(b"olean")
-        if "--stdin" in command:
-            return SimpleNamespace(stdout=output)
-        return SimpleNamespace(stdout="")
-
-    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
-        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
-        mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
-        mock.patch.object(lean_export, "lake_requirement", return_value={}), \
-        mock.patch.object(lean_export, "validate_lean_tex"), \
-        mock.patch.object(lean_export, "validate_mathlib"), \
-        mock.patch.object(lean_export, "run", side_effect=fake_run):
+    with simulated_export(tmp_path) as log:
         lean_export.export_formalization(source)
-    for command in commands:
+    for command in log.commands:
         assert "clone" not in command
         assert "checkout" not in command
         assert "update" not in command
@@ -160,76 +145,26 @@ def test_export_does_not_install_or_update_dependencies(tmp_path):
 
 def test_identical_successful_export_is_reused(tmp_path):
     source = make_semantic_input(tmp_path)
-    output = "\n".join([
-        "SYMBOLS\tG\tP\tL\tC1\tP^*",
-        "FORMULA\tGiven\tG\tG",
-        "FORMULA\tDecision\tP\tP",
-        "FORMULA\tDerived\tL\tL",
-        "FORMULA\tConstraints\tC1\tC1",
-        "FORMULA\tObjective\tP^*\tP^*",
-    ])
-    commands = []
-
-    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
-        commands.append(command)
-        fake_lake_build(command, cwd)
-        if "-o" in command:
-            Path(command[-1]).write_bytes(b"olean")
-        return SimpleNamespace(stdout=output if "--stdin" in command else "")
-
-    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
-        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
-        mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
-        mock.patch.object(lean_export, "lake_requirement", return_value={}), \
-        mock.patch.object(lean_export, "validate_lean_tex"), \
-        mock.patch.object(lean_export, "validate_mathlib"), \
-        mock.patch.object(lean_export, "run", side_effect=fake_run):
+    with simulated_export(tmp_path) as log:
         expected = lean_export.export_formalization(source)
-        command_count = len(commands)
+        command_count = len(log.commands)
         actual = lean_export.export_formalization(source)
     assert actual == expected
-    assert len(commands) == command_count
+    assert len(log.commands) == command_count
 
 
 def test_lake_builds_only_missing_modules_in_one_command(tmp_path):
     source = make_semantic_input(tmp_path)
-    output = "\n".join([
-        "SYMBOLS\tG\tP\tL\tC1\tP^*",
-        "FORMULA\tGiven\tG\tG",
-        "FORMULA\tDecision\tP\tP",
-        "FORMULA\tDerived\tL\tL",
-        "FORMULA\tConstraints\tC1\tC1",
-        "FORMULA\tObjective\tP^*\tP^*",
-    ])
-    builds = []
-    direct_compiles = []
-
-    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
-        command = [str(part) for part in command]
-        targets = fake_lake_build(command, cwd)
-        if targets:
-            builds.append(targets)
-        if "-o" in command:
-            direct_compiles.append(command)
-            Path(command[-1]).write_bytes(b"olean")
-        return SimpleNamespace(stdout=output if "--stdin" in command else "")
-
-    with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
-        mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
-        mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
-        mock.patch.object(lean_export, "lake_requirement", return_value={}), \
-        mock.patch.object(lean_export, "validate_lean_tex"), \
-        mock.patch.object(lean_export, "validate_mathlib"), \
-        mock.patch.object(lean_export, "run", side_effect=fake_run):
+    with simulated_export(tmp_path) as log:
         lean_export.export_formalization(source)
         expected = [f"+{module}:olean" for module in lean_export.SEMANTIC_FILES]
-        assert builds == [expected]
-        builds.clear()
+        assert log.builds == [expected]
+        log.builds.clear()
         (source / "Objective.lean").write_text("changed", encoding="utf-8")
         lean_export.export_formalization(source)
-        assert builds == [["+Objective:olean"]]
-        builds.clear()
+        assert log.builds == [["+Objective:olean"]]
+        log.builds.clear()
         (source / "Derived.lean").write_text("changed", encoding="utf-8")
         lean_export.export_formalization(source)
-    assert builds == [["+Derived:olean", "+Constraints:olean", "+Objective:olean"]]
-    assert not direct_compiles
+    assert log.builds == [["+Derived:olean", "+Constraints:olean", "+Objective:olean"]]
+    assert not log.direct_compiles
