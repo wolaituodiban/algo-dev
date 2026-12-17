@@ -9,7 +9,7 @@ theorem p6_15 : claim6_15 := by
       intro index member
       obtain ⟨vertex, _, rfl⟩ := List.mem_map.mp (List.mem_toFinset.mp member)
       exact Finset.mem_range.mpr vertex.isLt
-    simpa only [List.toFinset_card_of_nodup (List.Nodup.map Fin.val_injective distinct),
+    simpa only [List.toFinset_card_of_nodup (List.Nodup.map (@Fin.eq_of_val_eq vertices) distinct),
       List.length_map, Finset.card_range] using Finset.card_le_card included
   have initialized := p6_153 edges frontier
   have relax := p6_154 edges frontier

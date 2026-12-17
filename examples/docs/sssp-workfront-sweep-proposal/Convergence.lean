@@ -26,7 +26,7 @@ theorem walk_le (σ : Schedule D) {n : ℕ} {v : D.V} {p : List D.V} (h : Walk D
       have e : v = D.s := by simpa using h.1
       simp [e, L, (sweepTree σ n).root]
     let u := p.getLast emp
-    have hu : p.getLast? = some u := List.getLast?_eq_getLast _ emp
+    have hu : p.getLast? = some u := List.getLast?_eq_some_getLast emp
     have first : p.head? = some D.s := by
       have hp := h.1
       cases p with
@@ -40,7 +40,7 @@ theorem walk_le (σ : Schedule D) {n : ℕ} {v : D.V} {p : List D.V} (h : Walk D
     | succ n =>
       have pre := ih (v := u) (n := n) ⟨first,hu,adj⟩ (by omega)
       rw [ex.2, WithTop.coe_add]
-      exact (edge_le σ n e).trans (add_le_add_right pre _)
+      exact (edge_le σ n e).trans (add_le_add_left pre _)
 
 theorem lower_bound (σ : Schedule D) (n : ℕ) (v : D.V) (hv : (sweep σ n).m.d v ≠ ⊤) :
     ∃ p, Simple D v p ∧ p.length ≤ D.vertices.val.length ∧ ↑(L D p) ≤ (sweep σ n).m.d v := by

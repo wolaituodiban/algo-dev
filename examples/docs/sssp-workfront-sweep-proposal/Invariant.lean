@@ -51,7 +51,7 @@ theorem Tree.updated (t : Tree m) {g : Cost} (e : D.E u v)
     refine ⟨y, by simpa [write, h] using hy, edge, ?_, ?_⟩
     · by_cases e' : y = v
       · subst y
-        simpa [write, h] using (add_le_add_right won.le _).trans cost
+        simpa [write, h] using (add_le_add_left won.le _).trans cost
       · simpa [write, h, e'] using cost
     · by_cases e' : y = v
       · subst y
@@ -79,7 +79,7 @@ theorem Invariant.step (a : Invariant m b) {i : ℕ} (e : D.E u v) :
   have w : Realized D v g := walk.extend e
   have t : Tree (commit b u v g).m := by
     by_cases h : g < b.m.d v
-    · simpa [commit, h] using a.tree.updated e (add_le_add_right before _) w h
+    · simpa [commit, h] using a.tree.updated e (add_le_add_left before _) w h
     · simpa [commit, h] using a.tree
   change Invariant m (commit b u v g)
   refine ⟨t, ?_, ?_⟩
@@ -94,23 +94,23 @@ theorem Invariant.step (a : Invariant m b) {i : ℕ} (e : D.E u v) :
   · intro x y c hc
     rcases hc with hc | ⟨rfl,rfl,rfl⟩
     · exact a.candidates _ _ _ hc
-    · exact ⟨w, add_le_add_right after _⟩
+    · exact ⟨w, add_le_add_left after _⟩
 
 theorem Invariant.fold (a : Invariant m b) (es : List (Event D))
     (h : ∀ e ∈ es, D.E e.1.1 e.1.2) : Invariant m (es.foldl relax b) := by
   induction es generalizing b with
   | nil => exact a
   | cons e es ih =>
-    exact ih (a.step (i := e.2) (h e (List.mem_cons_self _ _))) (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    exact ih (a.step (i := e.2) (h e List.mem_cons_self)) (fun x hx => h x (List.mem_cons_of_mem _ hx))
 
 theorem mem_active {s : State D} : (u,v) ∈ active s ↔ u ∈ s.front ∧ D.E u v := by
-  simp [active, edges, List.mem_product, D.vertices.property.2, and_comm]
+  simp [active, edges, D.vertices.property.2]
 
 theorem batchInvariant (σ : Schedule D) (n : ℕ) (s : State D) (t : Tree s.m) :
     Invariant s.m (batch σ n s) := by
   apply (beginInvariant t).fold
   intro e he
-  exact (mem_active.mp ((σ n s).property.mem_iff.mp (List.mem_map_of_mem Prod.fst he))).2
+  exact (mem_active.mp ((σ n s).property.mem_iff.mp (List.mem_map_of_mem he))).2
 
 theorem sweepTree (σ : Schedule D) (n : ℕ) : Tree (sweep σ n).m := by
   induction n with

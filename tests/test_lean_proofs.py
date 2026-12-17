@@ -172,6 +172,33 @@ theorem p6_099 : claim6_01 := invented
     assert "unexpected numbered declaration Verifier.A0.p6_099" in errors
 
 
+def test_proof_audit_checks_private_declarations_in_lean_modules():
+    sources = {
+        "Verifier.Claims": b"""module
+
+namespace Verifier.A0
+public def claim6_01 : Prop := (1 : Nat) = 1
+private axiom invented : claim6_01
+end Verifier.A0
+""",
+        "Verifier.A0.P6_01": b"""module
+
+public import Verifier.Claims
+
+namespace Verifier.A0
+private theorem unfinished : claim6_01 := by sorry
+public theorem p6_01 : claim6_01 := unfinished
+end Verifier.A0
+""",
+    }
+    entry = "(`Verifier.A0.P6_01, `Verifier.A0.claim6_01, `Verifier.A0.p6_01, false)"
+    with pytest.raises(lean_proofs.lean.ExportError) as error:
+        lean_proofs.build_proofs(sources, [entry])
+    diagnostics = str(error.value)
+    assert "uses forbidden axiom _private.Verifier.Claims.0.Verifier.A0.invented" in diagnostics
+    assert "Verifier.A0.p6_01 uses forbidden axiom sorryAx" in diagnostics
+
+
 def test_joint_checks_preserve_documents():
     documents = [DOCS / "shortest-path-formalization.md", VERIFIER, SOLVER]
     before = [path.read_bytes() for path in documents]

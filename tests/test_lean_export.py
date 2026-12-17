@@ -37,7 +37,7 @@ def isolated_support(tmp_path):
 def fake_lake_build(command, cwd):
     targets = [
         target
-        for module in lean_export.SEMANTIC_FILES
+        for module in (*lean_export.SEMANTIC_FILES, lean_export.RENDERER.stem)
         for target in (module, f"+{module}:olean")
         if target in command
     ]
@@ -77,9 +77,7 @@ def simulated_export(tmp_path, constraints=("C1",)):
 
     with mock.patch.object(lean_export, "SUPPORT_DIR", isolated_support(tmp_path)), \
         mock.patch.object(lean_export, "lake_executable", return_value=Path("lake")), \
-        mock.patch.object(lean_export, "lean_tex_config", return_value={}), \
         mock.patch.object(lean_export, "lake_requirement", return_value={}), \
-        mock.patch.object(lean_export, "validate_lean_tex"), \
         mock.patch.object(lean_export, "validate_mathlib"), \
         mock.patch.object(lean_export, "run", side_effect=fake_run):
         yield log
@@ -96,33 +94,36 @@ def test_export_allows_any_positive_constraint_count(tmp_path):
     ]
 
 
-def test_existing_lean_tex_cache_must_match_the_pin(tmp_path):
-    package = tmp_path / ".lake" / "packages" / "LeanTeX"
-    (package / "LeanTeX").mkdir(parents=True)
-    (package / "lakefile.lean").write_text(
-        "-- Modified locally: omit ProofWidgets, which Basic and Builtins do not use.\n",
-        encoding="utf-8",
-    )
-    (package / "LeanTeX.lean").write_text(
-        "-- Modified locally: omit the unused ProofWidgets-backed widget.\nimport LeanTeX.Basic\n",
-        encoding="utf-8",
-    )
-    (package / "LeanTeX" / "RuleSyntax.lean").write_text(
-        "import LeanTeX.Basic\n\n-- Modified locally: use def for Lean 4.24 compatibility.\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "lake-manifest.json").write_text(
-        '{"packages": [{"name": "LeanTeX", "rev": "expected"}]}',
-        encoding="utf-8",
-    )
-
-    def fake_run(command, cwd, timeout=180, input_text=None, env=None):
-        assert "rev-parse" in command
-        return SimpleNamespace(stdout="wrong\n")
-
-    with mock.patch.object(lean_export, "run", side_effect=fake_run):
+def test_installed_mathlib_must_match_the_pin(tmp_path):
+    package = tmp_path / ".lake" / "packages" / "mathlib"
+    package.mkdir(parents=True)
+    with mock.patch.object(lean_export, "run", return_value=SimpleNamespace(stdout="wrong")):
         with pytest.raises(lean_export.ExportError, match="revision"):
-            lean_export.validate_lean_tex(tmp_path, Path("lake"), {"name": "LeanTeX", "rev": "expected"})
+            lean_export.validate_mathlib(tmp_path, {"name": "mathlib", "rev": "expected"})
+
+
+def test_toolchain_must_match_mathlib(tmp_path):
+    package = tmp_path / "mathlib"
+    package.mkdir()
+    (tmp_path / "lean-toolchain").write_text("current", encoding="utf-8")
+    (package / "lean-toolchain").write_text("other", encoding="utf-8")
+    with mock.patch.object(lean_export, "validate_dependency", return_value=package):
+        with pytest.raises(lean_export.ExportError, match="same Lean toolchain"):
+            lean_export.validate_mathlib(tmp_path, {})
+
+
+def test_renderer_change_invalidates_formulas_and_reuses_semantic_modules(tmp_path, monkeypatch):
+    source = make_semantic_input(tmp_path)
+    renderer = tmp_path / "FormulaRenderer.lean"
+    renderer.write_bytes(lean_export.RENDERER.read_bytes())
+    monkeypatch.setattr(lean_export, "RENDERER", renderer)
+    with simulated_export(tmp_path) as log:
+        lean_export.export_formalization(source)
+        log.builds.clear()
+        renderer.write_bytes(renderer.read_bytes() + b"\n")
+        lean_export.export_formalization(source)
+        assert log.builds == [["+FormulaRenderer:olean"]]
+        assert sum(command[-1] == "--stdin" for command in log.commands) == 2
 
 
 def test_semantic_directory_rejects_an_additional_file(tmp_path):
@@ -158,7 +159,7 @@ def test_lake_builds_only_missing_modules_in_one_command(tmp_path):
     with simulated_export(tmp_path) as log:
         lean_export.export_formalization(source)
         expected = [f"+{module}:olean" for module in lean_export.SEMANTIC_FILES]
-        assert log.builds == [expected]
+        assert log.builds == [[*expected, "+FormulaRenderer:olean"]]
         log.builds.clear()
         (source / "Objective.lean").write_text("changed", encoding="utf-8")
         lean_export.export_formalization(source)

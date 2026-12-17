@@ -39,7 +39,7 @@ private theorem distance_lower {D : Given} (d : D.V → Cost) (m : Memory D) (es
   | cons e es ih =>
     intro b hm hh
     let g := b.history e.2 e.1.1 + (↑(D.w.val e.1.1 e.1.2) : Cost)
-    have lo : d e.1.2 ≤ g := (closed e (by simp)).trans (add_le_add_right (hh e.2 e.1.1) _)
+    have lo : d e.1.2 ≤ g := (closed e (by simp)).trans (add_le_add_left (hh e.2 e.1.1) _)
     have next : ∀ v, d v ≤ (relax b e).m.d v := by
       intro v
       by_cases win : g < b.m.d e.1.2
@@ -62,7 +62,7 @@ private theorem sweep_lower {D : Given} (σ : Schedule D) (n : ℕ) (d : D.V →
   let es := σ n s
   apply distance_lower d s.m es.val start
   intro e he
-  rcases mem_active.mp (es.property.mem_iff.mp (List.mem_map_of_mem Prod.fst he)) with ⟨hu, edge⟩
+  rcases mem_active.mp (es.property.mem_iff.mp (List.mem_map_of_mem he)) with ⟨hu, edge⟩
   exact closed e.1.1 e.1.2 hu edge
 
 private theorem sweep_empty {D : Given} (σ : Schedule D) (n : ℕ)
@@ -77,7 +77,7 @@ private theorem sweep_empty {D : Given} (σ : Schedule D) (n : ℕ)
     apply List.length_eq_zero_iff.mp
     simpa [noEdges] using (σ n s).property.length_eq
   change compact (batch σ n s) = []
-  simp [batch, en, compact, beginRound]
+  simp [batch, en, compact_beginRound]
 
 theorem gold2_trace (σ : Schedule gold2) :
     rounds σ = 1 ∧ frontiers σ = [[0]] := by
@@ -112,13 +112,13 @@ theorem gold3_trace (σ : Schedule gold3) :
       have eq : u = 0 := by simpa [first] using hu
       subst u
       change gold3.E 0 v at edge
-      rcases gold3_cases v with rfl | rfl | rfl <;> simp [gold3_d, gold3] at edge ⊢)
+      rcases gold3_cases v with rfl | rfl | rfl <;> simp [gold3_d] at edge ⊢)
   have step1hi₁ : (sweep σ 1).m.d 1 ≤ 1 := by
     simpa [firstDist, gold3] using
-      expanded (D := gold3) σ 0 (u := 0) (v := 1) (by simp [first]) (by simp [gold3])
+      expanded (D := gold3) σ 0 (u := 0) (v := 1) (by simp [first]) (by simp)
   have step1hi₂ : (sweep σ 1).m.d 2 ≤ 3 := by
     simpa [firstDist, gold3] using
-      expanded (D := gold3) σ 0 (u := 0) (v := 2) (by simp [first]) (by simp [gold3])
+      expanded (D := gold3) σ 0 (u := 0) (v := 2) (by simp [first]) (by simp)
   have step1 : (sweep σ 1).m.d = gold3_d 3 := by
     funext v
     apply le_antisymm _ (step1lo v)
@@ -129,19 +129,23 @@ theorem gold3_trace (σ : Schedule gold3) :
   have second : (sweep σ 1).front = [1, 2] := by
     rw [(A1.p6_11 σ 0).2.2]
     change gold3.vertices.val.filter (fun v => decide ((sweep σ 1).m.d v < (sweep σ 0).m.d v)) = _
-    simp [step1, firstDist, gold3, gold3_d] <;> decide
+    simp [step1, firstDist, gold3, gold3_d]
+    decide
   have two : (1 : Cost) + 1 = 2 := by
     change (↑(1 : Rat) : Cost) + ↑(1 : Rat) = ↑(2 : Rat)
     rw [← WithTop.coe_add, one_add_one_eq_two]
   have step2lo := sweep_lower σ 1 (gold3_d 2)
-    (fun v => by rw [step1]; rcases gold3_cases v with rfl | rfl | rfl <;> simp [gold3_d] <;> decide)
+    (fun v => by
+      rw [step1]
+      rcases gold3_cases v with rfl | rfl | rfl <;> simp [gold3_d]
+      decide)
     (fun u v hu edge => by
       simp [second] at hu
       rcases hu with rfl | rfl <;>
-        rcases gold3_cases v with rfl | rfl | rfl <;> simp [gold3_d, gold3, two] at edge ⊢)
+        rcases gold3_cases v with rfl | rfl | rfl <;> simp [gold3_d, two] at edge ⊢)
   have step2hi₂ : (sweep σ 2).m.d 2 ≤ 2 := by
     simpa [step1, gold3, gold3_d, two] using
-      expanded (D := gold3) σ 1 (u := 1) (v := 2) (by simp [second]) (by simp [gold3])
+      expanded (D := gold3) σ 1 (u := 1) (v := 2) (by simp [second]) (by simp)
   have step2 : (sweep σ 2).m.d = gold3_d 2 := by
     funext v
     apply le_antisymm _ (step2lo v)
@@ -152,13 +156,14 @@ theorem gold3_trace (σ : Schedule gold3) :
   have third : (sweep σ 2).front = [2] := by
     rw [(A1.p6_11 σ 1).2.2]
     change gold3.vertices.val.filter (fun v => decide ((sweep σ 2).m.d v < (sweep σ 1).m.d v)) = _
-    simp [step1, step2, gold3, gold3_d] <;> decide
+    simp [step1, step2, gold3, gold3_d]
+    decide
   have last : (sweep σ 3).front = [] := by
     apply sweep_empty σ 2
     intro u v hu
     have eq : u = 2 := by simpa [third] using hu
     subst u
-    simp [gold3]
+    simp
   have hi := Nat.find_min' (limit σ) (show halted σ 3 from Or.inl last)
   have lo : 3 ≤ rounds σ := by
     by_contra h

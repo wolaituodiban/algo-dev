@@ -30,7 +30,7 @@ theorem extend (h : p.getLast? = some u) (v : D.V) :
       simp only [List.cons_append, Adjacent, L, t.1, t.2, and_assoc, add_assoc, and_self]
 
 theorem Walk.extend {p : List D.V} (h : Walk D u p) (e : D.E u v) : Walk D v (p ++ [v]) :=
-  ⟨by simp [List.head?_append, h.1], List.getLast?_concat p,
+  ⟨by simp [List.head?_append, h.1], List.getLast?_concat,
     (Solver.extend h.2.1 v).1.mpr ⟨h.2.2, e⟩⟩
 
 theorem Walk.single (D : Given) : Walk D D.s [D.s] := by
@@ -99,7 +99,7 @@ theorem Tree.chain (t : Tree m) (v : D.V) (hv : m.d v ≠ ⊤) : ∃ k p, Chain 
   · intro tail
     simpa using Back.step hu (c.run (v :: tail))
   · simp [← c.length]
-  · apply List.nodup_append.mpr
+  · apply List.nodup_append'.mpr
     refine ⟨c.path.1, by simp, ?_⟩
     intro x hx he
     exact (ord x hx).ne (List.mem_singleton.mp he)
@@ -108,7 +108,7 @@ theorem Tree.chain (t : Tree m) (v : D.V) (hv : m.d v ≠ ⊤) : ∃ k p, Chain 
     · exact Or.inr (ord x h)
     · exact Or.inl (List.mem_singleton.mp h)
   · rw [(extend c.path.2.2.1 v).2, WithTop.coe_add]
-    exact (add_le_add_right c.lower _).trans le
+    exact (add_le_add_left c.lower _).trans le
   · intro tight
     rw [(extend c.path.2.2.1 v).2, WithTop.coe_add, c.exactCost tight]
     exact le_antisymm le (tight u v e)

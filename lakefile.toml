@@ -1,14 +1,10 @@
 name = "algo-dev-formalization"
 defaultTargets = []
-
-[[require]]
-name = "LeanTeX"
-scope = "kmill"
-git = "https://github.com/kmill/LeanTeX"
-rev = "d66db4582b6cb4d9fa0b6309168103a248a5fd46"
+# Existing S1 and proof files use ordinary imports without a module header.
+allowNonModules = true
 
 [[require]]
 name = "mathlib"
 scope = "leanprover-community"
 git = "https://github.com/leanprover-community/mathlib4"
-rev = "6cecf71a82a22ea7c01598800e12f3e8eb66894b"
+rev = "b19a33db3379b26e9dd8e640ee93c4f0548fca0a"

@@ -16,7 +16,7 @@ theorem p6_03 : claim6_03 := by
     · exact ⟨.unreachable, by simp [result, stop, h]⟩
     · obtain ⟨k,p,a,_⟩ := A2.p6_23 σ h
       refine ⟨.path ⟨p⟩, ?_⟩
-      rw [result, if_neg (not_not.mpr stop), if_neg h]
+      rw [result, ite_eq_right (not_not.mpr stop), ite_eq_right h]
       exact ⟨k,p,a,rfl⟩
   · by_cases h : (finalMemory σ).d D.t = ⊤ <;> simp [result, stop, h]
 

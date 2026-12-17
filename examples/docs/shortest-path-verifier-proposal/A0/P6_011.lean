@@ -17,6 +17,6 @@ theorem p6_011 : claim6_011 := by
     have lengthEq := scanned (endpoints D X.P) i.val i.isLt
     rw [lastIndex_complete X.P empty, List.take_length] at lengthEq
     refine ⟨?_, by simp [evaluatePath, run, empty], fun h => (empty h).elim, scanned⟩
-    simpa only [evaluatePath, run, dif_neg empty, checkRepeat_length] using lengthEq
+    simpa only [evaluatePath, run, dite_eq_right empty, checkRepeat_length] using lengthEq
 
 end Verifier.A0

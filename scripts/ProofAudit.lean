@@ -32,9 +32,6 @@ def check (modules : List Name) (entries : List (Name × Name × Name × Bool)) 
     let goal := if refuted then mkApp (mkConst ``Not) (mkConst statement) else mkConst statement
     unless thm.levelParams.isEmpty && thm.type == goal do
       logError m!"wrong theorem type for {proof}, expected {goal}"
-  -- Start from the named proofs and source declarations, not compiler-generated IR.
-  -- CollectAxioms follows all logical dependencies, including generated and private proofs.
-  let mut visited : CollectAxioms.State := {}
   for mod in modules do
     let some idx := env.getModuleIdx? mod
       | throwError "missing module {mod}"
@@ -49,10 +46,8 @@ def check (modules : List Name) (entries : List (Name × Name × Name × Bool)) 
       if let .str _ label := decl then
         if (label.startsWith "p6_" || label.startsWith "claim6_") && !expected.contains decl then
           logError m!"unexpected numbered declaration {decl} in {mod}"
-      let (_, state) := ((CollectAxioms.collect decl).run env).run visited
-      for ax in state.axioms do
+      for ax in ← Lean.collectAxioms decl do
         unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
           logError m!"{mod}: {decl} uses forbidden axiom {ax}"
-      visited := { state with axioms := #[] }
 
 end ProofAudit

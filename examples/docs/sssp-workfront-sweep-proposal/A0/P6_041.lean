@@ -13,7 +13,7 @@ theorem p6_041 : claim6_041 := by
     simp [sweep, initial, ne]
   | succ n ih =>
     have stay := le_of_not_gt (mt (front_iff σ n u).mpr h)
-    apply le_trans _ (add_le_add_right stay _)
+    apply le_trans _ (add_le_add_left stay _)
     by_cases active : u ∈ (sweep σ n).front
     · exact expanded σ n active e
     · exact (nonincreasing σ (Nat.le_succ n) v).trans (ih active)

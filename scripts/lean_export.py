@@ -1,4 +1,4 @@
-"""Run the LeanTeX exporter bundled with a formalization directory."""
+"""Compile S1 and render the elaborated declarations in an isolated Lean environment."""
 
 import hashlib
 import json
@@ -9,12 +9,8 @@ import subprocess
 import tempfile
 import tomllib
 
-if __package__:
-    from .lean_export_source import LEAN_EXPORT_SOURCE
-else:
-    from lean_export_source import LEAN_EXPORT_SOURCE
-
-
+LEAN_EXPORT_SOURCE = Path(__file__).with_name("ExportFormalization.lean").read_text(encoding="utf-8")
+RENDERER = Path(__file__).with_name("FormulaRenderer.lean")
 CATEGORIES = ("Given", "Decision", "Derived", "Constraints", "Objective")
 SEMANTIC_FILES = ("Given", "Decision", "Derived", "Constraints", "Objective")
 SUPPORT_DIR = Path(__file__).resolve().parent.parent
@@ -104,16 +100,11 @@ def validate_dependency(source, config):
     return package
 
 
-def validate_lean_tex(source, lake, config):
-    validate_dependency(source, config)
-
-
-def lean_tex_config(source):
-    return lake_requirement(source, "LeanTeX")
-
-
-def validate_mathlib(source, lake, config):
+def validate_mathlib(source, config):
     package = validate_dependency(source, config)
+    toolchain = (source / "lean-toolchain").read_text(encoding="utf-8").strip()
+    if (package / "lean-toolchain").read_text(encoding="utf-8").strip() != toolchain:
+        raise ExportError("Project and mathlib must use the same Lean toolchain")
     basic = package / ".lake" / "build" / "lib" / "lean" / "Mathlib" / "Data" / "Real" / "Basic.olean"
     if not basic.exists():
         raise ExportError("mathlib precompiled cache is missing Real.Basic; run scripts/setup_environment.sh")
@@ -175,8 +166,7 @@ def parse_export(output):
 
 def checked_lake(support):
     lake = lake_executable(support)
-    validate_lean_tex(support, lake, lean_tex_config(support))
-    validate_mathlib(support, lake, lake_requirement(support, "mathlib"))
+    validate_mathlib(support, lake_requirement(support, "mathlib"))
     return lake
 
 
@@ -208,12 +198,13 @@ def export_formalization(source):
 
 
 def export_snapshot(sources, support, lake, cache):
-    export_cache = cache / "exports" / f"{cache_key(support, sources, LEAN_EXPORT_SOURCE)}.txt"
+    renderer = RENDERER.read_bytes()
+    export_key = cache_key(support, (*sources, renderer), LEAN_EXPORT_SOURCE)
+    export_cache = cache / "exports" / f"{export_key}.txt"
     try:
         return parse_export(export_cache.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ExportError):
         pass
-    run([lake, "build", "LeanTeX.Builtins"], support)
     lean = lake.with_name("lean.exe" if os.name == "nt" else "lean")
     env = os.environ.copy()
     env.update(line.split("=", 1) for line in run([lake, "env"], support).stdout.splitlines() if "=" in line)
@@ -227,13 +218,15 @@ def export_snapshot(sources, support, lake, cache):
         build_lib.mkdir(parents=True)
         missing = []
         module_caches = {}
-        for index, module in enumerate(SEMANTIC_FILES):
-            module_cache = cache / "modules" / f"{cache_key(support, sources[:index + 1], module)}.olean"
+        inputs = {name: sources[:index + 1] for index, name in enumerate(SEMANTIC_FILES)}
+        inputs[RENDERER.stem] = (renderer,)
+        for module, dependencies in inputs.items():
+            module_cache = cache / "modules" / f"{cache_key(support, dependencies, module)}.olean"
             module_caches[module] = module_cache
             try:
                 (build_lib / f"{module}.olean").write_bytes(module_cache.read_bytes())
             except FileNotFoundError:
-                (build / f"{module}.lean").write_bytes(sources[index])
+                (build / f"{module}.lean").write_bytes(dependencies[-1])
                 missing.append(module)
         if missing:
             targets = [f"+{module}:olean" for module in missing]

@@ -64,5 +64,5 @@ if [[ ! -s "$ELAN_HOME/bin/elan" ]]; then
 fi
 export PATH="$ELAN_HOME/bin:$PATH"
 elan run --install "$TOOLCHAIN" lake exe cache get
-elan run "$TOOLCHAIN" lake build LeanTeX.Builtins Mathlib.Data.Real.Basic Mathlib.Data.ENNReal.Basic
+elan run "$TOOLCHAIN" lake build Mathlib.Data.Real.Basic Mathlib.Data.ENNReal.Basic
 printf 'Isolated environment is ready.\n'

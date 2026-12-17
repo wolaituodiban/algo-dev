@@ -61,4 +61,7 @@ theorem minimum (m : Memory D) (es : List (Event D)) :
 theorem mem_compact : x ∈ compact b ↔ b.mark x := by
   simp [compact, D.vertices.property.2]
 
+theorem compact_beginRound (m : Memory D) : compact (beginRound m) = [] :=
+  List.eq_nil_iff_forall_not_mem.mpr fun _ h => mem_compact.mp h
+
 end Solver

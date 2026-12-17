@@ -13,7 +13,7 @@ theorem returned (σ : Schedule D) (X : Decision D) :
   have stop := (A0.p6_03 σ).2.1
   by_cases h : (finalMemory σ).d D.t = ⊤
   · simp [result, stop, h]
-  rw [result, if_neg (not_not.mpr stop), if_neg h]
+  rw [result, ite_eq_right (not_not.mpr stop), ite_eq_right h]
   constructor
   · rintro ⟨k,p,a,e⟩
     cases e

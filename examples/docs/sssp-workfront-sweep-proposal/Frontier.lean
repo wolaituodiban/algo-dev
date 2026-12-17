@@ -55,9 +55,7 @@ theorem stable (σ : Schedule D) {i j : ℕ} (h : i ≤ j) (endAt : (sweep σ i)
     suffices sweep σ (n+1) = s from this.trans ih
     change State.mk (batch σ n s).m (compact (batch σ n s)) = s
     have bm : batch σ n s = beginRound s.m := by simp [batch, emp]
-    rw [bm]
-    have fc : compact (beginRound s.m) = s.front := by simp [compact, beginRound, done]
-    rw [fc]
+    rw [bm, compact_beginRound, ← done]
     rfl
 
 theorem stopped (σ : Schedule D) : halted σ (rounds σ) := Nat.find_spec (limit σ)

@@ -15,7 +15,7 @@ theorem p6_012 : claim6_012 := by
       rw [checkRepeat_iff, scanEdges_repeated D X.P (endpoints D X.P) i.val i.isLt,
         ← duplicateBefore_succ X.P i, lastIndex_complete X.P empty]
     rw [nodup_iff_no_duplicate, ← marked]
-    simp only [evaluatePath, run, dif_neg empty]
+    simp only [evaluatePath, run, dite_eq_right empty]
     change (!(checkRepeat X.P i state).repeated) = true ↔ (checkRepeat X.P i state).repeated ≠ true
     cases (checkRepeat X.P i state).repeated <;> simp
 

@@ -2,6 +2,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 from scripts import lean_export
 
 
@@ -172,7 +174,7 @@ def test_interleaved_exports_keep_their_own_modules_and_cache(tmp_path, monkeypa
     first = lean_export.export_snapshot(sources, ROOT, lake, cache)
     for result, operator in [(first, r"\leq"), (nested[0], "<")]:
         formula, = [value for category, _, value in result[1] if category == "Constraints"]
-        assert f"x(X) {operator} bound(D)" in formula
+        assert rf"x_{{X}} {operator} \mathrm{{bound}}_{{D}}" in formula
     assert lean_export.export_snapshot(sources, ROOT, lake, cache) == first
     assert lean_export.export_snapshot(strict, ROOT, lake, cache) == nested[0]
 
@@ -191,3 +193,48 @@ def test_empty_domain_quantifier_scope(tmp_path):
     assert r"(\forall i" in rendered[0]
     assert r"(\forall i" not in rendered[1]
     assert rendered[0] != rendered[1]
+
+
+def export_definitions(tmp_path, definitions):
+    for name, content in SOURCE_FILES.items():
+        if name == "Derived.lean":
+            content = "import Mathlib.Algebra.BigOperators.Group.Finset.Basic\n" + content
+            content = content.replace("end SecondProblem", definitions + "\nend SecondProblem")
+        (tmp_path / name).write_text(content, encoding="utf-8")
+    return lean_export.export_formalization(tmp_path)[1]
+
+
+def test_render_elaborated_equations_and_operators(tmp_path):
+    formulas = export_definitions(tmp_path, """
+def fee : Nat → Nat
+  | 1 => 0
+  | _ => 5
+def batch {unit : Nat} (x : Nat) := x % unit = 0
+def pairs (x : Nat) := batch (unit := 2) x ∧ batch (unit := 3) x
+def finite := (5 : Fin 5) = 0 ∧ (5 : Fin 6) = 0
+def difference (a b c : Nat) := a - (b - c)
+def quotient (a b c : Nat) := (a + b) / c
+def choose (a b : Nat) := if a ≤ b then a else b
+def total (s : Finset Nat) := ∑ i ∈ s, (i + 1) * 2
+def witness (n : Nat) := ∃ i : Nat, i < n ∧ ¬ (n = 0)
+""")
+    derived = {symbol: formula for category, symbol, formula in formulas if category == "Derived"}
+    assert [f for _, symbol, f in formulas if symbol == "fee"] == [
+        r"\mathrm{fee}(1) = 0",
+        r"(x = 1 \implies \bot) \implies \mathrm{fee}(x) = 5",
+    ]
+    assert r"\mathrm{batch}(\mathrm{unit}, x)" in derived["batch"]
+    assert r"\mathrm{batch}(2, x) \land \mathrm{batch}(3, x)" in derived["pairs"]
+    assert r"(5 : \mathrm{Fin}(5))" in derived["finite"]
+    assert r"(5 : \mathrm{Fin}(6))" in derived["finite"]
+    assert r"a \mathbin{\dot{-}} (b \mathbin{\dot{-}} c)" in derived["difference"]
+    assert r"\begin{cases}0 & c = 0" in derived["quotient"]
+    assert r"\left\lfloor \frac{a + b}{c} \right\rfloor" in derived["quotient"]
+    assert r"\begin{cases}a & a \leq b \\ b & \text{otherwise}\end{cases}" in derived["choose"]
+    assert r"\sum_{i \in s} ((i + 1) \cdot 2)" in derived["total"]
+    assert r"\exists i : \mathbb{N},\ i < n \land \neg (n = 0)" in derived["witness"]
+
+
+def test_unsupported_external_definition_stops_export(tmp_path):
+    with pytest.raises(lean_export.ExportError, match="Unsupported formula constant Nat.gcd"):
+        export_definitions(tmp_path, "def common (a b : Nat) := Nat.gcd a b")

@@ -1,72 +1,13 @@
-LEAN_EXPORT_SOURCE = r"""import Objective
-import Mathlib.Data.Rat.Defs
-import LeanTeX.Builtins
-import Lean.Elab.Command
+import Objective
+import FormulaRenderer
 
-open Lean Lean.Elab Lean.Elab.Command LeanTeX
+open Lean Lean.Elab Lean.Elab.Command FormulaRenderer
 
 namespace GenericExport
 
-def displayName (name : Name) : String :=
-  (Lean.privateToUserName? name).getD name |>.getString!.toLatex
-
-latex_pp_rules (kind := const)
-  | Expr.const name _ => return LatexData.atomString (displayName name)
-
-latex_pp_rules (kind := lit)
-  | Expr.lit (Literal.strVal value) => return LatexData.atomString value
-
-latex_pp_const_rule List.nil := return LatexData.atomString "[]"
-latex_pp_app_rules (const := List.nil)
-  | _, _ => return LatexData.atomString "[]"
-latex_pp_const_rule Rat := return LatexData.atomString "\\mathbb{Q}"
-latex_pp_const_rule True := return LatexData.atomString "\\top"
-latex_pp_const_rule False := return LatexData.atomString "\\bot"
-
-latex_pp_app_rules (const := List.cons)
-  | _, #[_, head, tail] => do
-      let first ← latexPP head
-      let rest ← latexPP tail
-      return first ++ LatexData.rightAssocOp " :: " 65 ++ rest
-
-latex_pp_app_rules (const := Subtype)
-  | _, #[domain, predicate] => do
-      let base ← latexPP domain
-      withBindingBodyUnusedName' predicate `x fun name body => do
-        let condition ← latexPP body
-        return LatexData.ofString (
-          "\\{" ++ name.toLatex ++ " : " ++ base.latex.1 ++ " \\mid " ++ condition.latex.1 ++ "\\}")
-
-latex_pp_app_rules (const := ite)
-  | _, #[_, condition, _, ifTrue, ifFalse] => do
-      let c ← latexPP condition
-      let t ← latexPP ifTrue
-      let f ← latexPP ifFalse
-      return LatexData.ofString (
-        "\\begin{cases} " ++ t.latex.1 ++ " & " ++ c.latex.1 ++ " \\\\ " ++
-        f.latex.1 ++ " & \\text{otherwise} \\end{cases}")
-
-def_latex_binop Or " \\lor " 32 .right
-def_latex_binop And " \\land " 35 .right
-
-latex_pp_rules (kind := proj)
-  | Expr.proj typeName index struct => do
-      let info := Lean.getStructureInfo (← getEnv) typeName
-      let field := info.fieldNames[index]!
-      let parent ← latexPP struct
-      return parent ++ "." ++ field.toString.toLatex
-
-def normalize (value : String) : String :=
-  " ".intercalate (value.split Char.isWhitespace |>.filter (not ·.isEmpty))
-
-def pp (e : Expr) : TermElabM String := do
-  let result ← LeanTeX.run_latexPP e {}
-  return normalize result
-
 def fieldLatex (e : Expr) : TermElabM String := do
   let decl ← e.fvarId!.getDecl
-  let type ← pp decl.type
-  return decl.userName.toString.toLatex ++ " : " ++ type
+  renderField decl.userName decl.type
 
 def renderStructure (name : Name) : TermElabM (Array String × Array String) := do
   let info ← getConstInfo name
@@ -80,7 +21,7 @@ def renderStructure (name : Name) : TermElabM (Array String × Array String) := 
         let renderedFields ← fields.mapM fieldLatex
         let symbols ← fields.mapM fun field => do
           let decl ← field.fvarId!.getDecl
-          return decl.userName.toString.toLatex
+          return symbol decl.userName
         return (renderedFields, symbols)
   | _ => throwError "Expected a structure: {name}"
 
@@ -89,16 +30,8 @@ def renderDefinition (name : Name) : TermElabM (Array String × Array String) :=
     | throwError "No definitional equations for {name}"
   let formulas ← equations.mapM fun equation => do
     let info ← getConstInfo equation
-    Meta.forallTelescope info.type fun _ body => pp body
-  return (formulas, #[displayName name])
-
-def moduleCategory (env : Environment) (name : Name) : Option String := do
-  let index ← env.getModuleIdxFor? name
-  let moduleName := env.header.moduleNames[index.toNat]!
-  if [`Given, `Decision, `Derived, `Constraints, `Objective].contains moduleName then
-    some moduleName.toString
-  else
-    none
+    Meta.forallTelescope info.type fun params body => renderEquation params body
+  return (formulas, #[symbol name])
 
 def generatedSuffixes : List String := [
   "mk", "rec", "recOn", "casesOn", "noConfusion", "noConfusionType", "ctorIdx", "toCtorIdx",
@@ -120,19 +53,21 @@ structure SemanticDeclaration where
   column : Nat
 
 def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclaration) := do
-  let structures := env.constants.toList.filterMap fun (candidate, _) =>
-    if (moduleCategory env candidate).isSome && Lean.isStructureLike env candidate then
-      some candidate
-    else
-      none
+  let mut names := #[]
+  for mod in semanticModules do
+    let some idx := env.getModuleIdx? mod | throwError "Missing semantic module {mod}"
+    names := names ++ env.header.moduleData[idx.toNat]!.constNames
+  let structures := names.toList.filter (Lean.isStructure env)
   let mut declarations : Array SemanticDeclaration := #[]
-  for (name, info) in env.constants.toList do
-    if let some category := moduleCategory env name then
+  for name in names do
+    if let some idx := env.getModuleIdxFor? name then
+      let category := env.header.moduleNames[idx.toNat]!.toString
+      let info ← getConstInfo name
       let isMatcher ← Lean.Meta.isMatcher name
       let isProjection ← Lean.isProjectionFn name
       let generated := generatedByStructure env structures name
       let internal := name.isInternal && !Lean.isPrivateName name
-      let generatedProof := name.getString!.startsWith "proof_"
+      let generatedProof := (symbol name).startsWith "proof_"
       unless isMatcher || isProjection || generated || internal || generatedProof do
         match info with
         | .inductInfo _ | .defnInfo _ =>
@@ -156,35 +91,20 @@ def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclarati
 def transitiveUsage (env : Environment) (roots : NameSet) : NameSet := Id.run do
   let mut used : NameSet := {}
   let mut toProcess := roots
-  while !toProcess.isEmpty do
-    let current := toProcess.min.get!
+  while let some current := toProcess.min? do
     toProcess := toProcess.erase current
     if !used.contains current then
       used := used.insert current
       match env.constants.find? current with
       | some info =>
         for dependency in info.getUsedConstantsAsSet do
-          if !used.contains dependency then
+          if !used.contains dependency && inSemanticModule env dependency then
             toProcess := toProcess.insert dependency
       | none => pure ()
   return used
 
-def formatFormula (formula : String) : String :=
-  let withCases := formula.replace " \\\\ " " \\\\ \n"
-  let withLogic := withCases.replace " \\land " " \\\\ \n\\land "
-  let withForall := withLogic.replace " \\forall " " \\\\ \n\\forall "
-  let withImplication := withForall.replace " \\implies " " \\\\ \n\\implies "
-  let withUnions := withImplication.replace "iUnion" "\\bigcup"
-  let broken := if formula.length <= 200 then withUnions else
-    ((withUnions.replace " :: " " \\\\ \n:: ").replace "\\bigcup" " \\\\ \n\\bigcup").replace " \n" "\n"
-  let cleaned := broken.splitOn "\n" |>.map String.trimRight
-  if formula.length <= 200 || formula.startsWith "\\begin{cases}" then
-    "\n".intercalate cleaned
-  else
-    "\\begin{gathered}\n" ++ "\n".intercalate cleaned ++ "\n\\end{gathered}"
-
 def formulaLine (category symbol formula : String) : String :=
-  let encoded := formatFormula formula |>.replace "\n" "⏎"
+  let encoded := formula |>.replace "\n" "⏎"
   s!"FORMULA\t{category}\t{symbol}\t{encoded}"
 
 end GenericExport
@@ -202,7 +122,7 @@ elab "#export_formalization" : command => do
     let mut formulas : Array String := #[]
     let mut consumed : Array String := #[]
     for declaration in declarations do
-      let isStructure := Lean.isStructureLike (← getEnv) declaration.name
+      let isStructure := Lean.isStructure (← getEnv) declaration.name
       let (rendered, declared) ←
         if isStructure then
           renderStructure declaration.name
@@ -230,4 +150,3 @@ elab "#export_formalization" : command => do
     liftIO <| IO.println line
 
 #export_formalization
-"""

@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 import tomllib
 
@@ -21,7 +22,7 @@ def test_environment_configuration_is_centralized():
 
 
 def test_lake_must_come_from_the_skill_local_elan_home(tmp_path):
-    (tmp_path / "lean-toolchain").write_text("leanprover/lean4:v4.24.0\n", encoding="utf-8")
+    (tmp_path / "lean-toolchain").write_bytes((ROOT / "lean-toolchain").read_bytes())
     with pytest.raises(lean_export.ExportError, match="setup_environment"):
         lean_export.lake_executable(tmp_path)
 
@@ -40,7 +41,10 @@ def test_mathlib_is_a_pinned_internal_dependency():
     config = tomllib.loads((ROOT / "lakefile.toml").read_text(encoding="utf-8"))
     requirements = [item for item in config["require"] if item["name"] == "mathlib"]
     assert len(requirements) == 1
-    assert requirements[0]["rev"] == "6cecf71a82a22ea7c01598800e12f3e8eb66894b"
+    assert re.fullmatch(r"[0-9a-f]{40}", requirements[0]["rev"])
+    assert (ROOT / "lean-toolchain").read_text().strip() == (
+        ROOT / ".lake/packages/mathlib/lean-toolchain"
+    ).read_text().strip()
 
 
 def test_real_and_extended_real_are_available():

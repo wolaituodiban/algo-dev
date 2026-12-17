@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -11,6 +12,7 @@ EXAMPLE = ROOT / "examples" / "docs" / "shortest-path-formalization.md"
 
 
 def test_shortest_path_formalization_builds():
+    before = EXAMPLE.read_bytes()
     result = subprocess.run(
         [sys.executable, str(SCRIPT), str(EXAMPLE)],
         cwd=ROOT,
@@ -20,6 +22,14 @@ def test_shortest_path_formalization_builds():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.startswith("OK ")
+    assert EXAMPLE.read_bytes() == before
+    text = before.decode("utf-8")
+    assert re.findall(r"\\tag\{(\d+)\}", text) == [str(i) for i in range(1, 14)]
+    assert r"v \in P_{X}" in text and r"v \in \mathrm{vertices}_{D}" in text
+    assert r"\mathrm{Adjacent}(D, []) \iff \bot" in text
+    assert r"\mathrm{Adjacent}(D, [\mathrm{head}]) \iff \top" in text
+    assert r"w_{D}(u, v) + L(D, v \mathbin{::} \mathrm{vs})" in text
+    assert r"L(D, P_{X}) \leq L(D, P_{Y})" in text
 
 
 def test_path_can_run_against_vertex_enumeration(monkeypatch):
