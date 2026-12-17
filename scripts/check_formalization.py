@@ -5,13 +5,13 @@ import re
 import sys
 
 if __package__:
-    from .lean_export import ExportError, export_formalization
+    from .lean_export import LEAN_SOURCE_LINE, ExportError, export_formalization, lean_source
     from .check_proposal import (
         chapter_order_errors, chapters, document_line_length_errors, normalize_pseudocode_text,
         run_document_checks, split_sections, valid_preamble, variable_symbol_parts,
     )
 else:
-    from lean_export import ExportError, export_formalization
+    from lean_export import LEAN_SOURCE_LINE, ExportError, export_formalization, lean_source
     from check_proposal import (
         chapter_order_errors, chapters, document_line_length_errors, normalize_pseudocode_text,
         run_document_checks, split_sections, valid_preamble, variable_symbol_parts,
@@ -24,10 +24,6 @@ REQUIRED_CHAPTERS = (
     "3. 算法无关性自检",
 )
 LATEX_SPACING = re.compile(r"\\[ \t]+")
-LEAN_SOURCE_LINE = re.compile(r"^\*\*Lean 语义源\*\*：`([^`]+)`", re.MULTILINE)
-LEAN_SOURCE = re.compile(
-    r"\A# [^\r\n]+\r?\n\r?\n\*\*Lean 语义源\*\*：`([^`]+)`[^\r\n]*(?:\r?\n|$)"
-)
 CATEGORY_TITLES = (
     ("Given", "2.1 给定"),
     ("Decision", "2.2 决策变量"),
@@ -247,14 +243,6 @@ def check_lean_symbols(path, entries, exported):
     return status
 
 
-def lean_source(path, text):
-    match = LEAN_SOURCE.search(text)
-    if match is None:
-        return None
-    source = Path(match.group(1))
-    return source if source.is_absolute() else path.parent / source
-
-
 def joined_formula(formulas):
     if len(formulas) == 1:
         return formulas[0]
@@ -308,12 +296,10 @@ def regenerate_lean_chapter(path, text, ordered):
     end = ordered[2].line - 1
     updated_lines = lines[:start] + [""] + regenerated_chapter(entries, exported[1], newline) + lines[end:]
     updated = newline.join(updated_lines) + (newline if trailing_newline else "")
-    if updated != text:
-        path.write_text(updated, encoding="utf-8", newline="")
     return updated, 0
 
 
-def check_file(path):
+def check_file(path, *, read_only=False):
     try:
         text = path.read_text(encoding="utf-8", newline="")
         root = split_sections(text)
@@ -327,11 +313,18 @@ def check_file(path):
     if not valid_preamble(preamble):
         print(f"PREAMBLE {path}: only the document title is allowed before chapter 1")
         return 1
-    if len(LEAN_SOURCE_LINE.findall(text)) != 1 or lean_source(path, text) is None:
+    if lean_source(path, text) is None:
         print(f"LEAN_SOURCE {path}: expected exactly one declaration immediately after the title")
         return 1
     try:
-        text, entry_status = regenerate_lean_chapter(path, text, ordered)
+        updated, entry_status = regenerate_lean_chapter(path, text, ordered)
+        if updated != text:
+            if read_only:
+                print(f"STALE_FORMULAS {path}: run check_formalization.py")
+                entry_status = 1
+            else:
+                path.write_text(updated, encoding="utf-8", newline="")
+                text = updated
     except (ExportError, OSError, UnicodeError, ValueError) as error:
         print(f"LEAN_EXPORT {path}: {error}")
         return 2
@@ -341,7 +334,7 @@ def check_file(path):
     for error in line_errors:
         print(error)
     status = max(1 if line_errors else 0, entry_status, check_chapters(path, ordered))
-    if status == 0:
+    if status == 0 and not read_only:
         print(f"OK {path}")
     return status
 

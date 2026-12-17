@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -17,10 +18,21 @@ else:
 CATEGORIES = ("Given", "Decision", "Derived", "Constraints", "Objective")
 SEMANTIC_FILES = ("Given", "Decision", "Derived", "Constraints", "Objective")
 SUPPORT_DIR = Path(__file__).resolve().parent.parent
+LEAN_SOURCE_LINE = re.compile(r"^\*\*Lean 语义源\*\*：`([^`]+)`", re.MULTILINE)
+LEAN_SOURCE = re.compile(
+    r"\A# [^\r\n]+\r?\n\r?\n\*\*Lean 语义源\*\*：`([^`]+)`[^\r\n]*(?:\r?\n|$)"
+)
 
 
 class ExportError(RuntimeError):
     pass
+
+
+def lean_source(path, text):
+    match = LEAN_SOURCE.search(text)
+    if match is None or len(LEAN_SOURCE_LINE.findall(text)) != 1:
+        return None
+    return path.parent / match.group(1)
 
 
 def run(command, cwd, timeout=180, input_text=None, env=None):
@@ -161,14 +173,33 @@ def parse_export(output):
     return symbols, formulas, consumed
 
 
+def checked_lake(support):
+    lake = lake_executable(support)
+    validate_lean_tex(support, lake, lean_tex_config(support))
+    validate_mathlib(support, lake, lake_requirement(support, "mathlib"))
+    return lake
+
+
+def build_modules(support, lake, root, build, library, roots, targets, *, env=None, timeout=180):
+    """Resolve pinned dependencies from the skill while isolating sources and build products."""
+    config = (support / "lakefile.toml").read_text(encoding="utf-8").replace(
+        "defaultTargets = []", f'defaultTargets = []\nbuildDir = "{build.as_posix()}"', 1,
+    )
+    config += f'\n[[lean_lib]]\nname = "{library}"\nsrcDir = "{root.as_posix()}"\nroots = {json.dumps(roots)}\n'
+    lakefile = root / "lakefile.toml"
+    lakefile.write_text(config, encoding="utf-8")
+    run(
+        [lake, "--keep-toolchain", "--dir", support, "--file", lakefile, "build", *targets],
+        root, env=env, timeout=timeout,
+    )
+
+
 def export_formalization(source):
     source = source.resolve()
     validate_semantic_directory(source)
     sources = semantic_sources(source)
     support = SUPPORT_DIR
-    lake = lake_executable(support)
-    validate_lean_tex(support, lake, lean_tex_config(support))
-    validate_mathlib(support, lake, lake_requirement(support, "mathlib"))
+    lake = checked_lake(support)
     cache = support / ".lake" / "formalization-cache" / "v2"
     exported = export_snapshot(sources, support, lake, cache)
     if semantic_sources(source) != sources:
@@ -205,20 +236,9 @@ def export_snapshot(sources, support, lake, cache):
                 (build / f"{module}.lean").write_bytes(sources[index])
                 missing.append(module)
         if missing:
-            roots = ", ".join(f'"{module}"' for module in missing)
-            config = (support / "lakefile.toml").read_text(encoding="utf-8").replace(
-                "defaultTargets = []",
-                f'defaultTargets = []\nbuildDir = "{(build_lib.parent.parent).as_posix()}"',
-                1,
-            )
-            config += f'\n[[lean_lib]]\nname = "Formalization"\nsrcDir = "{build.as_posix()}"\nroots = [{roots}]\n'
-            lakefile = build / "lakefile.toml"
-            lakefile.write_text(config, encoding="utf-8")
             targets = [f"+{module}:olean" for module in missing]
-            run(
-                [lake, "--keep-toolchain", "--dir", support, "--file", lakefile, "build", *targets],
-                build,
-                env=env,
+            build_modules(
+                support, lake, build, build_lib.parent.parent, "Formalization", missing, targets, env=env,
             )
             for module in missing:
                 write_cache(module_caches[module], (build_lib / f"{module}.olean").read_bytes())

@@ -1,4 +1,4 @@
-"""Parse a proposal into a section tree and report all structural issues in one pass."""
+"""Check proposal structure and verify its Lean proofs against the referenced contract."""
 
 import argparse
 import ast
@@ -10,6 +10,11 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
 import unicodedata
+
+if __package__:
+    from .lean_proofs import MAIN, OBLIGATIONS, check_proofs
+else:
+    from lean_proofs import MAIN, OBLIGATIONS, check_proofs
 
 
 REQUIRED_CHAPTERS = (
@@ -199,20 +204,22 @@ def relative_path(value: str) -> bool:
     return not PurePosixPath(value).is_absolute() and not windows.is_absolute() and not windows.root
 
 
-def valid_problem_references(segment: str, kind: str) -> bool:
+def problem_references(segment: str, kind: str) -> list[str]:
     lines = [line for line in segment.splitlines() if line.strip()]
     if not lines or lines[0].strip() != f"## {REQUIRED_CHAPTERS[0]}":
-        return False
+        return []
     labels = ["问题形式化"]
     if kind == "solver":
         labels.extend(["验证器方案", "验证器实现"])
     if len(lines) != len(labels) + 1:
-        return False
+        return []
+    references = []
     for line, label in zip(lines[1:], labels):
         match = re.fullmatch(rf"《{re.escape(label)}》：(.+)", line)
         if match is None or not relative_path(match.group(1)):
-            return False
-    return True
+            return []
+        references.append(match[1])
+    return references
 
 
 def valid_core_idea(segment: str) -> bool:
@@ -1712,6 +1719,8 @@ def correctness_issues(
     issues = []
     if not children:
         return [Issue("CHAPTER_STRUCTURE", chapter.line, "missing subsections", chapter)]
+    if len(children) != sum(name.startswith("A") for name in io_maps):
+        issues.append(Issue("CHAPTER_STRUCTURE", chapter.line, "expected a proof section per A algorithm", chapter))
     imports = child_resource_formulas(lines, chapter, next_chapter_line, io_maps)
     prefix = lines[chapter.line:children[0].line - 1]
     for offset, line in enumerate(prefix, chapter.line + 1):
@@ -1733,24 +1742,26 @@ def correctness_issues(
                 in_proposition = False
                 position += 1
                 continue
-            main = re.match(r"^6\.(\d+)([1-5])\s+(健全性|完备性|终止性|最优性|资源峰值)。", stripped)
+            main = MAIN.match(stripped)
             if main:
-                number = int(main.group(1))
-                obligation = int(main.group(2))
-                if number != expected:
+                obligation = int(main[3])
+                if main[2] != str(expected) or main[4] != OBLIGATIONS[obligation - 1]:
                     issues.append(Issue(
                         "PROPOSITION_NUMBER",
                         section.line + position,
-                        f"expected proposition 6.{expected}{obligation}",
+                        f"expected proposition 6.{expected}{obligation} {OBLIGATIONS[obligation - 1]}",
                         section,
                     ))
                 if obligation in seen:
                     issues.append(Issue("DUPLICATE_OBLIGATION", section.line + position, stripped, section))
+                elif obligation != len(seen) + 1:
+                    issues.append(Issue("OBLIGATION_ORDER", section.line + position, stripped, section))
                 seen.add(obligation)
                 if obligation == 5:
-                    issues.extend(resource_issues(
-                        section_lines, position, section, io_maps, f"A{expected}", imports.get(f"A{expected}", {}),
-                    ))
+                    if f"A{expected}" in io_maps:
+                        issues.extend(resource_issues(
+                            section_lines, position, section, io_maps, f"A{expected}", imports.get(f"A{expected}", {}),
+                        ))
                     position = len(section_lines)
                     in_proposition = False
                     continue
@@ -1812,6 +1823,45 @@ def valid_final_table(segment: str) -> bool:
     return re.match(r"^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$", table[1]) is not None
 
 
+def proposal_proof_issues(path: Path, kind: str, references: list[str], chapter: str, document: str) -> list[str]:
+    contract = (path.parent / references[0]).resolve()
+    proposals = [(path, kind.capitalize(), chapter)]
+    documents = {path: document}
+    if kind == "solver":
+        verifier = path.parent / references[1]
+        try:
+            text = verifier.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            return [str(error)]
+        ordered = chapters(split_sections(text))
+        parts = split_document(text, ordered)
+        if chapter_order_errors(verifier, ordered, REQUIRED_CHAPTERS) or proposal_kind(parts[0]) != "verifier":
+            return [f"invalid verifier proposal {verifier}"]
+        upstream = problem_references(parts[1], "verifier")
+        if not upstream or (verifier.parent / upstream[0]).resolve() != contract:
+            return [f"{verifier}: expected the same contract as {path}"]
+        io_maps = algorithm_io_maps(text.splitlines(), ordered[2], ordered[3], ordered[4])
+        issues = correctness_issues(text, ordered[5], ordered[6].line, io_maps)
+        if issues:
+            return [f"{verifier}:{issue.line}: {issue.code}: {issue.message}" for issue in issues]
+        documents[verifier] = text
+        proposals.insert(0, (verifier, "Verifier", parts[6]))
+    # check_formalization uses the shared Markdown parser in this module.
+    if __package__:
+        from .check_formalization import check_file as check_contract
+    else:
+        from check_formalization import check_file as check_contract
+    try:
+        documents[contract] = contract.read_text(encoding="utf-8")
+        errors = check_proofs(contract, proposals, check_contract)
+        for file, original in documents.items():
+            if file.read_text(encoding="utf-8") != original:
+                errors.append(f"{file}: document changed during proof checking")
+        return errors
+    except (OSError, UnicodeError) as error:
+        return [str(error)]
+
+
 def check_file(path: Path) -> int:
     try:
         text = path.read_text(encoding="utf-8")
@@ -1839,8 +1889,10 @@ def check_file(path: Path) -> int:
         print(f"TITLE {path}: title must contain exactly one of 验证器 or 求解器")
         status = 1
     has_chapter_one = ordered and ordered[0].title == REQUIRED_CHAPTERS[0]
+    references = []
     if len(segments) == 8 and kind is not None and has_chapter_one:
-        if not valid_problem_references(segments[1], kind):
+        references = problem_references(segments[1], kind)
+        if not references:
             print(f"REFERENCES {path}: invalid chapter 1 reference lines")
             status = 1
     has_chapter_two = len(ordered) > 1 and ordered[1].title == REQUIRED_CHAPTERS[1]
@@ -1872,6 +1924,10 @@ def check_file(path: Path) -> int:
         report_section_issues(path, "CHAPTER_SIX", issues)
         if issues:
             status = 1
+        if references:
+            for problem in proposal_proof_issues(path, kind, references, segments[6], text):
+                print(f"LEAN_PROOF {path}: {problem}")
+                status = 1
     if len(segments) == 8 and not valid_final_table(segments[-1]):
         print(f"FINAL {path}: chapter 7 must contain exactly one Markdown table")
         status = 1

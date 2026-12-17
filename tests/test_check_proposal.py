@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 
 from scripts.check_proposal import check_file
@@ -124,7 +126,9 @@ def proposal(
 def run_check(document, tmp_path, capsys):
     path = tmp_path / "proposal.md"
     path.write_text(document, encoding="utf-8")
-    status = check_file(path)
+    # These synthetic proposals exercise Markdown only and have no upstream project.
+    with patch("scripts.check_proposal.proposal_proof_issues", return_value=[]):
+        status = check_file(path)
     output = capsys.readouterr().out
     return status, output
 
@@ -1336,7 +1340,8 @@ def test_child_resource_proof_must_exist_on_a_direct_call(before, after, tmp_pat
 
 def test_circular_resource_dependencies_are_not_proofs(tmp_path, capsys):
     document = called_resource_proposal().replace(
-        "└─ Algorithm A1 Child（A0-L1）", "└─ Algorithm A1 Child（A0-L1）\n   └─ Algorithm A0 ReturnInput（A1-L1）",
+        "└─ Algorithm A1 Child（A0-L1）",
+        "└─ Algorithm A1 Child（A0-L1）\n   └─ Algorithm A0 ReturnInput（A1-L1）",
     )
     start = document.index("### 5.1 ")
     document = document[:start] + document[start:].replace("1  return x", "1  return ReturnInput(x)", 1)
