@@ -1,5 +1,6 @@
 """Regenerate Lean-backed problem formalizations and check their structure."""
 
+from html.entities import html5
 from pathlib import Path
 import re
 import sys
@@ -54,12 +55,15 @@ def compact_math_whitespace(value):
 
 
 def normalized_symbol(symbol):
-    normalized = normalize_pseudocode_text(compact_math_whitespace(symbol))
-    normalized = normalized.replace("\\varepsilon", "\\epsilon").replace("ε", "\\epsilon")
-    normalized = normalized.replace("\\varphi", "\\phi").replace("φ", "\\phi")
-    wrapper = re.fullmatch(r"\\(?:mathrm|operatorname)\{([^{}]+)\}(.*)", normalized)
+    def glyph(match):
+        value = html5.get(match[1] + ";", "")
+        return value if len(value) == 1 and value.isalpha() else match[0]
+
+    literal = re.sub(r"\\([A-Za-z]+)", glyph, compact_math_whitespace(symbol))
+    wrapper = re.fullmatch(r"\\(?:mathrm|operatorname)\{([^{}]+)\}(.*)", literal)
     if wrapper:
-        normalized = wrapper.group(1) + wrapper.group(2)
+        literal = wrapper.group(1) + wrapper.group(2)
+    normalized = normalize_pseudocode_text(literal)
     base, opening, _ = normalized.partition("(")
     if opening and base and normalized.endswith(")"):
         return base

@@ -1,50 +1,67 @@
-import Objective
 import FormulaRenderer
 
 open Lean Lean.Elab Lean.Elab.Command FormulaRenderer
 
 namespace GenericExport
 
-def fieldLatex (e : Expr) : TermElabM String := do
-  let decl ← e.fvarId!.getDecl
-  renderField decl.userName decl.type
+def inSemanticModule (env : Environment) (modules : List Name) (n : Name) : Bool := Id.run do
+  let some idx := env.getModuleIdxFor? n | return false
+  return modules.contains env.header.moduleNames[idx.toNat]!
 
-def renderStructure (name : Name) : TermElabM (Array String × Array String) := do
+/-- A constrained field's type already states the predicate. Show the underlying default
+    when the constructor carries exactly one datum and all remaining fields are proofs. -/
+private def fieldDefault (v : Expr) : MetaM Expr := do
+  let env ← getEnv
+  let some name := v.getAppFn.constName? | return v
+  let some (.ctorInfo ctor) := env.find? name | return v
+  unless Lean.isStructure env ctor.induct && ctor.numFields > 1 &&
+      ctor.numParams + ctor.numFields == v.getAppNumArgs do return v
+  let args := v.getAppArgs.extract ctor.numParams v.getAppNumArgs
+  let data ← args.filterM fun arg => return !(← Meta.isProof arg)
+  if let #[x] := data then return x
+  return v
+
+def renderStructure (isLocal : Name → Bool) (name : Name) : TermElabM (Array String × Array String) := do
+  let env ← getEnv
+  let .inductInfo info ← getConstInfo name | throwError "Expected a structure: {name}"
+  let ctor ← getConstInfo info.ctors.head!
+  Meta.forallTelescope ctor.type fun args _ => do
+    let fields := args.extract info.numParams args.size
+    if fields.isEmpty then throwError "Empty structure: {name}"
+    let params := args.extract 0 info.numParams
+    let names := (Lean.getStructureInfo env name).fieldNames
+    let values := (names.zip fields).foldl (fun m (k,v) => m.insert k v) ({} : NameMap Expr)
+    let rendered ← names.mapM fun key => do
+      let decl ← (values.get! key).fvarId!.getDecl
+      let mut val? := none
+      if let some fn := getEffectiveDefaultFnForField? env name key then
+        let levels := info.levelParams.map mkLevelParam
+        let some (_, v) ← Meta.instantiateStructDefaultValueFn? fn (some levels) params (pure ∘ values.get?)
+          | throwError "Cannot instantiate default value for {name}.{key}"
+        val? := some (← fieldDefault v)
+      renderTyped isLocal key decl.type val?
+    return (rendered, names.map symbol)
+
+def renderDeclaration (isLocal : Name → Bool) (name : Name) : TermElabM (Array String × Array String) := do
+  if Lean.isStructure (← getEnv) name then return ← renderStructure isLocal name
   let info ← getConstInfo name
-  match info with
-  | .inductInfo structureInfo =>
-      let constructor ← getConstInfo structureInfo.ctors.head!
-      Meta.forallTelescope constructor.type fun args _ => do
-        let fields := args.extract structureInfo.numParams args.size
-        if fields.isEmpty then
-          throwError "Empty structure: {name}"
-        let renderedFields ← fields.mapM fieldLatex
-        let symbols ← fields.mapM fun field => do
-          let decl ← field.fvarId!.getDecl
-          return symbol decl.userName
-        return (renderedFields, symbols)
-  | _ => throwError "Expected a structure: {name}"
-
-def renderDefinition (name : Name) : TermElabM (Array String × Array String) := do
-  let some equations ← Meta.getEqnsFor? name
-    | throwError "No definitional equations for {name}"
-  let formulas ← equations.mapM fun equation => do
-    let info ← getConstInfo equation
-    Meta.forallTelescope info.type fun params body => renderEquation params body
-  return (formulas, #[symbol name])
-
-def generatedSuffixes : List String := [
-  "mk", "rec", "recOn", "casesOn", "noConfusion", "noConfusionType", "ctorIdx", "toCtorIdx",
-  "mk.inj", "mk.injEq", "mk.noConfusion", "mk.sizeOf_spec", "below", "brecOn",
-  "below.rec", "below.cons", "below.single", "below.casesOn"
-]
-
-def generatedByStructure (env : Environment) (structures : List Name) (name : Name) : Bool :=
-  structures.any fun root =>
-    let info := Lean.getStructureInfo env root
-    let fields := info.fieldNames.map fun field => Name.mkStr root field.toString
-    fields.contains name ||
-      (root.isPrefixOf name && generatedSuffixes.contains (name.replacePrefix root .anonymous).toString)
+  let lines ← match info with
+    | .inductInfo i => do
+      let mut lines := #[← renderTyped isLocal name info.type]
+      for ctor in i.ctors do
+        lines := lines.push (← renderTyped isLocal ctor (← getConstInfo ctor).type)
+      pure lines
+    | .defnInfo d => do
+      if let some eqs ← Meta.getEqnsFor? name then
+        eqs.mapM fun equation => do
+          let thm ← getConstInfo equation
+          Meta.forallTelescope thm.type fun params body => renderEquation isLocal params body
+      else
+        pure #[← renderTyped isLocal name d.type (some d.value)]
+    | .opaqueInfo d => pure #[← renderTyped isLocal name d.type (some d.value)]
+    | .thmInfo _ => pure #[← renderTyped isLocal name info.type]
+    | _ => throwError "Unsupported semantic declaration: {name}"
+  return (lines, #[symbol name])
 
 structure SemanticDeclaration where
   category : String
@@ -52,32 +69,33 @@ structure SemanticDeclaration where
   line : Nat
   column : Nat
 
-def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclaration) := do
+def semanticDeclarations (env : Environment) (semanticModules : List Name) : TermElabM (List SemanticDeclaration) := do
   let mut names := #[]
   for mod in semanticModules do
     let some idx := env.getModuleIdx? mod | throwError "Missing semantic module {mod}"
     names := names ++ env.header.moduleData[idx.toNat]!.constNames
-  let structures := names.toList.filter (Lean.isStructure env)
   let mut declarations : Array SemanticDeclaration := #[]
   for name in names do
     if let some idx := env.getModuleIdxFor? name then
       let category := env.header.moduleNames[idx.toNat]!.toString
       let info ← getConstInfo name
-      let isMatcher ← Lean.Meta.isMatcher name
-      let isProjection ← Lean.isProjectionFn name
-      let generated := generatedByStructure env structures name
-      let internal := name.isInternal && !Lean.isPrivateName name
-      let generatedProof := (symbol name).startsWith "proof_"
-      unless isMatcher || isProjection || generated || internal || generatedProof do
-        match info with
-        | .inductInfo _ | .defnInfo _ =>
-            let some ranges ← Lean.findDeclarationRanges? name
-              | throwError "No source range for {name}"
-            declarations := declarations.push {
-              category, name, line := ranges.range.pos.line, column := ranges.range.pos.column
-            }
-        | .ctorInfo _ | .recInfo _ => pure ()
-        | _ => throwError "Unsupported semantic declaration: {name}"
+      if info.type.hasSorry || (info.value? true).any Expr.hasSorry then
+        throwError "Incomplete semantic declaration: {name}"
+      if let .recInfo _ := info then continue
+      if info.isCtor || env.isProjectionFn name || Lean.Meta.isMatcherCore env name then
+        continue
+      let userName := (privateToUserName? name).getD name
+      let some ranges ← Lean.findDeclarationRangesCore? name
+        | if env.contains name.getPrefix || (← Lean.isAutoDeclOrPrivate_Internal userName) then continue
+          else throwError "No source range for {name}"
+      -- A source declaration has its own name token after the declaration keyword.
+      -- Notation, deriving and recursor helpers point at the whole command or their owner.
+      if ranges.selectionRange.pos == ranges.range.pos then continue
+      if let some owner ← Lean.findDeclarationRangesCore? name.getPrefix then
+        if owner.selectionRange.pos == ranges.selectionRange.pos then continue
+      declarations := declarations.push {
+        category, name, line := ranges.range.pos.line, column := ranges.range.pos.column
+      }
   return declarations.toList.mergeSort fun a b =>
     if a.category != b.category then
       a.category <= b.category
@@ -88,7 +106,7 @@ def semanticDeclarations (env : Environment) : TermElabM (List SemanticDeclarati
     else
       a.name.toString <= b.name.toString
 
-def transitiveUsage (env : Environment) (roots : NameSet) : NameSet := Id.run do
+def transitiveUsage (env : Environment) (isLocal : Name → Bool) (roots : NameSet) : NameSet := Id.run do
   let mut used : NameSet := {}
   let mut toProcess := roots
   while let some current := toProcess.min? do
@@ -98,55 +116,47 @@ def transitiveUsage (env : Environment) (roots : NameSet) : NameSet := Id.run do
       match env.constants.find? current with
       | some info =>
         for dependency in info.getUsedConstantsAsSet do
-          if !used.contains dependency && inSemanticModule env dependency then
+          if !used.contains dependency && isLocal dependency then
             toProcess := toProcess.insert dependency
       | none => pure ()
   return used
 
-def formulaLine (category symbol formula : String) : String :=
-  let encoded := formula |>.replace "\n" "⏎"
-  s!"FORMULA\t{category}\t{symbol}\t{encoded}"
-
 end GenericExport
 
 open GenericExport in
-elab "#export_formalization" : command => do
-  let lines ← Elab.Command.runTermElabM fun _ => do
-    let declarations ← semanticDeclarations (← getEnv)
+elab "#export_formalization " sources:ident+ : command => do
+  let modules := sources.toList.map (·.getId)
+  let payload ← Elab.Command.runTermElabM fun _ => do
+    let env ← getEnv
+    let isLocal := inSemanticModule env modules
+    let declarations ← semanticDeclarations env modules
     let optimal := declarations.filter fun declaration =>
       declaration.category == "Objective" && declaration.name.getString! == "Optimal"
     let used ← match optimal with
-      | [root] => pure (transitiveUsage (← getEnv) (({} : NameSet).insert root.name))
+      | [root] => pure (transitiveUsage env isLocal (({} : NameSet).insert root.name))
       | _ => throwError "Expected exactly one Optimal declaration"
     let mut symbols : Array String := #[]
-    let mut formulas : Array String := #[]
-    let mut consumed : Array String := #[]
+    let mut formulas : Array (Array String) := #[]
+    let mut consumed : Array (Array String) := #[]
     for declaration in declarations do
-      let isStructure := Lean.isStructure (← getEnv) declaration.name
-      let (rendered, declared) ←
-        if isStructure then
-          renderStructure declaration.name
-        else
-          renderDefinition declaration.name
+      let isStructure := Lean.isStructure env declaration.name
+      let (rendered, declared) ← renderDeclaration isLocal declaration.name
       symbols := symbols ++ declared
       if declared.size == rendered.size then
         formulas := formulas ++ (rendered.zip declared).map (fun (formula, symbol) =>
-          formulaLine declaration.category symbol formula)
+          #[declaration.category, symbol, formula])
       else if declared.size == 1 then
-        formulas := formulas ++ rendered.map (formulaLine declaration.category declared[0]!)
+        formulas := formulas ++ rendered.map (#[declaration.category, declared[0]!, ·])
       else
         throwError "Cannot associate formulas with declaration: {declaration.name}"
       if isStructure then
-        let fields := (Lean.getStructureInfo (← getEnv) declaration.name).fieldNames
+        let fields := (Lean.getStructureInfo env declaration.name).fieldNames
         for (symbol, field) in declared.zip fields do
-          if used.contains (Name.mkStr declaration.name field.toString) then
-            consumed := consumed.push s!"CONSUMED\t{declaration.category}\t{symbol}"
+          if (Lean.getProjFnForField? env declaration.name field).any used.contains then
+            consumed := consumed.push #[declaration.category, symbol]
       else if used.contains declaration.name then
-        consumed := consumed.push s!"CONSUMED\t{declaration.category}\t{declared[0]!}"
+        consumed := consumed.push #[declaration.category, declared[0]!]
     if symbols.toList.length != symbols.toList.eraseDups.length then
       throwError "Duplicate exported symbols"
-    return #["SYMBOLS\t" ++ "\t".intercalate symbols.toList] ++ formulas ++ consumed
-  for line in lines do
-    liftIO <| IO.println line
-
-#export_formalization
+    return Json.arr #[toJson symbols, toJson formulas, toJson consumed]
+  liftIO <| IO.println ("LEAN_EXPORT\t" ++ payload.compress)

@@ -1,286 +1,192 @@
 import Lean
 
-open Lean Meta
+open Lean Meta PrettyPrinter
 
 namespace FormulaRenderer
 
-/-- The document key stays independent of the typesetting of the symbol. -/
+/-- Keys in the document are independent of the notation chosen by Lean. -/
 def symbol (name : Name) : String :=
   match ((privateToUserName? name).getD name).eraseMacroScopes with
   | .str _ s => s
   | other => other.toString
 
-private def escape (s : String) : String :=
+private def escape (s : String) (textMode := false) : String :=
   String.join <| s.toList.map fun c => match c with
-  | '\\' => "\\backslash{}"
-  | '^' => "\\hat{}"
-  | '~' => "\\sim{}"
+  | '\'' => if textMode then "'" else "{}^{\\prime}"
+  | '•' => if textMode then "•" else "\\bullet{}"
+  | '‖' => if textMode then "‖" else "\\Vert{}"
+  | '\\' => if textMode then "\\textbackslash{}" else "\\backslash{}"
+  | '^' => "\\text{\\textasciicircum{}}"
+  | '~' => "\\text{\\textasciitilde{}}"
   | '_' | '#' | '$' | '%' | '&' | '{' | '}' => "\\" ++ String.singleton c
   | _ => String.singleton c
 
-def identifier (name : Name) : String :=
-  let s := symbol name
-  if s.length = 1 then escape s
-  else if s.startsWith "C" && (s.drop 1).toString.toList.all Char.isDigit then
-    "C_{" ++ (s.drop 1).toString ++ "}"
-  else "\\mathrm{" ++ escape s ++ "}"
+/-- Keep each TeX group intact when wrapping long literals or escaped identifiers. -/
+private def styled (command s : String) (textMode := false) : String := Id.run do
+  let wrap := fun part => command ++ "{" ++ part ++ "}"
+  let rendered := escape s textMode
+  if rendered.utf8ByteSize ≤ 144 then return wrap rendered
+  let mut groups := #[]
+  let mut part := ""
+  for c in s.toList do
+    let piece := escape (String.singleton c) textMode
+    if part.utf8ByteSize + piece.utf8ByteSize > 96 then
+      groups := groups.push (wrap part)
+      part := ""
+    part := part ++ piece
+  return "\n".intercalate (groups.push (wrap part)).toList
 
-/-- Higher binding powers associate more tightly. Only break at complete logical operators. -/
-private structure Formula where
-  text : String
-  prec : Nat := 100
-  deriving Inhabited
+private def identifier (s : String) : String :=
+  if s.length = 1 then escape s else styled "\\mathrm" s
 
-private def atom (s : String) : Formula := { text := s }
+/-- Preserve implicit data even if Lean could infer them from a later argument. -/
+private partial def markCalls (env : Environment) (localDecl : Name → Bool) (e : Expr) (pos : SubExpr.Pos)
+    (opts : Delaborator.OptionsPerPos) : Delaborator.OptionsPerPos := Id.run do
+  let mut opts := opts
+  match e with
+  | .app .. =>
+    let f := e.getAppFn.consumeMData
+    if f.constName?.any localDecl then
+      opts := opts.insert pos ((opts.getD pos {}).setBool `pp.explicit true)
+    else
+      opts := markCalls env localDecl f (pos.pushNaryFn e.getAppNumArgs) opts
+    let projection := f.constName?.bind env.getProjectionFnInfo?
+    for arg in e.getAppArgs, i in [:e.getAppNumArgs] do
+      let atArg := pos.pushNaryArg e.getAppNumArgs i
+      -- For a projection the receiver already fixes the parameters of its structure.
+      if projection.any (fun p => !p.fromClass && i < p.numParams && p.numParams < e.getAppNumArgs) then
+        opts := opts.insert atArg ((opts.getD atArg {}).setBool `pp.analysis.skip true)
+      else
+        opts := markCalls env localDecl arg atArg opts
+  | .lam _ d b _ | .forallE _ d b _ =>
+    opts := markCalls env localDecl d pos.pushBindingDomain opts
+    opts := markCalls env localDecl b pos.pushBindingBody opts
+  | .letE _ d v b _ =>
+    opts := markCalls env localDecl d pos.pushLetVarType opts
+    opts := markCalls env localDecl v pos.pushLetValue opts
+    opts := markCalls env localDecl b pos.pushLetBody opts
+  | .proj _ _ x => opts := markCalls env localDecl x pos.pushProj opts
+  | .mdata _ x => opts := markCalls env localDecl x pos opts
+  | _ => pure ()
+  return opts
 
-private def Formula.atPrec (f : Formula) (p : Nat) : String :=
-  if f.prec < p then "(" ++ f.text ++ ")" else f.text
+private def token (s : String) : String :=
+  let t := s.trimAscii.toString
+  if t.startsWith "\"" then styled "\\texttt" t true
+  else if t.length > 1 && t.toList.all Char.isAlpha then identifier t
+  else escape t
 
-private def Formula.inline (f : Formula) : String := f.text.replace "\n" " "
+private def joinParts (parts : Array String) : String := Id.run do
+  let mut r := ""
+  for s in parts do
+    if s.isEmpty then continue
+    let tight := r.isEmpty || r.endsWith "(" || r.endsWith "[" || r.endsWith "\\{" ||
+      s.startsWith ")" || s.startsWith "]" || s.startsWith "\\}" || s == "," || s == ";"
+    let breakable := r.endsWith "," || r.endsWith ";" ||
+      ((r.endsWith ")" || r.endsWith "\\}") && s.startsWith "(")
+    let gap := if tight then "" else if breakable then "\n" else " "
+    r := r ++ gap ++ s
+  return r
 
-private inductive Assoc where
-  | left | right | neither
-  deriving BEq
+/-- Work only with the parenthesized surface tree. New notations keep their own token order. -/
+private partial def typeset (localDecl : Name → Bool) (stx : Syntax) : String := Id.run do
+  let visit := typeset localDecl
+  match stx with
+  | .ident _ _ n _ =>
+    let name := n.eraseMacroScopes
+    return identifier (if localDecl name then symbol name else name.toString)
+  | .atom _ s => return token s
+  | .missing => return ""
+  | .node _ k xs =>
+    if k == `hygieneInfo then return ""
+    -- An isolated symbolic atom is an operand. Encode it without a TeX name table.
+    if let #[.atom _ s] := xs then
+      if let [c] := s.trimAscii.toString.toList then
+        if c.toNat > 127 && !isIdFirst c then
+          return "{\\char" ++ toString c.toNat ++ "}"
+    -- In a typed lambda binder the parser encodes a group of names as an application.
+    if k == ``Parser.Term.basicFun && !xs.isEmpty then
+      let binders := xs[0]!.getArgs.map fun b =>
+        if b.isOfKind ``Parser.Term.typeAscription && b[1].isOfKind ``Parser.Term.app then
+          b.setArg 1 (mkNullNode b[1].getArgs)
+        else b
+      return joinParts ((xs.set! 0 (mkNullNode binders)).map visit)
+    if k == ``Parser.Term.app && xs.size == 2 then
+      let f := xs[0]!
+      let args := xs[1]!.getArgs.map fun arg =>
+        if arg.isOfKind ``Parser.Term.paren && arg[1].isOfKind ``Parser.Term.app then
+          visit arg[1]
+        else visit arg
+      let head := if f.isOfKind ``Parser.Term.explicit && localDecl f[1].getId then f[1] else f
+      let sep := if args.foldl (fun size a => size + a.utf8ByteSize) (0 : Nat) > 96 then ",\n" else ", "
+      return visit head ++ "(" ++ sep.intercalate args.toList ++ ")"
+    if k == ``Parser.Term.proj && xs.size == 3 then
+      let base := visit xs[0]!
+      let field := visit xs[2]!
+      if xs[2]!.isIdent then return field ++ "_{" ++ base.replace "\n" " " ++ "}"
+      return base ++ "." ++ field
+    let parts := xs.map visit
+    if xs.size == 3 && xs[1]!.isAtom && xs[1]!.getAtomVal.trimAscii == "^" then
+      return parts[0]! ++ "^{" ++ (parts[2]!.replace "\n" " ") ++ "}"
+    if xs.size == 3 && xs[1]!.isAtom && !xs[0]!.isAtom && !xs[2]!.isAtom &&
+        parts[0]!.utf8ByteSize + parts[2]!.utf8ByteSize > 64 then
+      return parts[0]! ++ "\n" ++ parts[1]! ++ " " ++ parts[2]!
+    return joinParts parts
 
-private def binary (op : String) (p : Nat) (x y : Formula) (assoc := Assoc.neither) : Formula :=
-  let lhs := x.atPrec (if assoc == .left then p else p + 1)
-  let rhs := y.atPrec (if assoc == .right then p else p + 1)
-  let sep := if p ≤ 30 then "\n" else " "
-  ⟨lhs ++ sep ++ op ++ " " ++ rhs, p⟩
-
-private def call (fn : Formula) (args : Array Formula) : Formula :=
-  if args.isEmpty then fn else
-    atom (fn.atPrec 90 ++ "(" ++ ", ".intercalate (args.toList.map Formula.inline) ++ ")")
-
-private def gather (text : String) : String := Id.run do
+private def layout (s : String) : String := Id.run do
   let mut lines := #[]
   let mut line := ""
-  for part in text.splitOn "\n" do
-    if !line.isEmpty && line.utf8ByteSize + part.utf8ByteSize >= 96 then
+  for part in s.splitOn "\n" do
+    if !line.isEmpty && line.utf8ByteSize + part.utf8ByteSize ≥ 96 then
       lines := lines.push line
       line := ""
     line := if line.isEmpty then part else line ++ " " ++ part
-  if lines.isEmpty then return line
-  let body := " \\\\\n\\quad ".intercalate (lines.push line).toList
-  return "\\begin{gathered}\n" ++ body ++ "\n\\end{gathered}"
-
-private def branch (f : Formula) : String :=
-  if f.text.utf8ByteSize < 200 then f.inline else (gather f.text).replace "\n" " "
-
-private def casesFormula (cond yes no : Formula) : Formula :=
-  atom ("\\begin{cases}" ++ branch yes ++ " & " ++ branch cond ++ " \\\\ " ++
-    branch no ++ " & \\text{otherwise}\\end{cases}")
-
-private def primitive? : Name → Option String
-  | `Nat => some "\\mathbb{N}"
-  | `Int => some "\\mathbb{Z}"
-  | `Rat => some "\\mathbb{Q}"
-  | `Real => some "\\mathbb{R}"
-  | `ENNReal => some "\\mathbb{R}_{\\ge 0}^{\\infty}"
-  | `True => some "\\top"
-  | `False => some "\\bot"
-  | `Bool.true => some "\\mathrm{true}"
-  | `Bool.false => some "\\mathrm{false}"
-  | `List.nil => some "[]"
-  | `Option.none => some "\\mathrm{none}"
-  | _ => none
-
-private def namedFunction (n : Name) : Bool :=
-  [`List, `List.Nodup, `List.head?, `List.getLast?, `List.get?, `List.reverse, `List.take, `List.drop,
-   `List.map, `List.range, `Option, `Option.some, `Fin, `Finset, `Set, `Vector, `Bool, `String, `WithTop,
-   `Prod.fst, `Prod.snd, `List.getD, `Option.getD, `Option.isSome, `BEq.beq,
-   `Nat.min, `Nat.max, `Min.min, `Max.max, `Int.toNat].contains n
-
-def semanticModules : List Name := [`Given, `Decision, `Derived, `Constraints, `Objective]
-
-def inSemanticModule (env : Environment) (n : Name) : Bool := Id.run do
-  let some idx := env.getModuleIdxFor? n | return false
-  return semanticModules.contains env.header.moduleNames[idx.toNat]!
-
-private def isLocalSymbol (n : Name) : MetaM Bool := do
-  return inSemanticModule (← getEnv) n && !(← isMatcher n) && !n.isInternal
-
-private def visibleArgs (fn : Expr) (args : Array Expr) : MetaM (Array Expr) := do
-  let info ← getFunInfoNArgs fn args.size
-  let mut result := #[]
-  for arg in args, index in [:args.size] do
-    if info.paramInfo[index]?.all (·.binderInfo.isExplicit) then
-      result := result.push arg
-  return result
-
-private def fresh (n : Name) : MetaM Name := do
-  let hint := if n.isAnonymous || n.isInaccessibleUserName then `x else n.eraseMacroScopes
-  return (← getLCtx).getUnusedName hint
-
-private def field (name : Name) (owner : Formula) : Formula :=
-  atom (identifier name ++ "_{" ++ owner.inline ++ "}")
-
-private def unsupported (e : Expr) : MetaM α :=
-  throwError "Unsupported formula expression: {e}"
-
-mutual
-  private partial def term (expr : Expr) : MetaM Formula := do
-    let e := expr.consumeMData
-    match e with
-    | .fvar id => return atom (identifier (← id.getDecl).userName)
-    | .sort .zero => return atom "\\mathbf{Prop}"
-    | .sort (.succ .zero) => return atom "\\mathbf{Type}"
-    | .lit (.natVal n) => return atom (toString n)
-    | .lit (.strVal s) => return atom ("\\texttt{" ++ escape (reprStr s) ++ "}")
-    | .forallE n d b _ =>
-      if !b.hasLooseBVar 0 && (!(← isProp e) || (← isProp d)) then
-        let op := if ← isProp e then "\\implies" else "\\to"
-        return binary op 15 (← term d) (← term (b.lowerLooseBVars 1 1)) .right
-      return ← binder "\\forall" n d b
-    | .lam n d b _ => binder "\\lambda" n d b
-    | .letE n d v b _ =>
-      let key ← fresh n
-      let value ← term v
-      withLocalDeclD key d fun x => do
-        let rest ← term (b.instantiate1 x)
-        let start := "\\mathrm{let}\\ " ++ identifier key ++ " = " ++ value.text
-        return ⟨start ++ "\\ \\mathrm{in}\\ " ++ rest.text, 5⟩
-    | .proj type i owner =>
-      let some name := (getStructureInfo (← getEnv) type).fieldNames[i]? | unsupported e
-      let base ← term owner
-      return if type == `Subtype && i == 0 then base else field name base
-    | .const .. | .app .. => application e
-    | _ => unsupported e
-
-  private partial def binder (op : String) (n : Name) (d b : Expr) : MetaM Formula := do
-    let key ← fresh n
-    let domain ← term d
-    withLocalDeclD key d fun x => do
-      let body ← term (b.instantiate1 x)
-      return ⟨op ++ " " ++ identifier key ++ " : " ++ domain.inline ++ ",\\ " ++ body.text, 5⟩
-
-  private partial def application (e : Expr) : MetaM Formula := do
-    let fn := e.getAppFn.consumeMData
-    let args := e.getAppArgs
-    let .const name _ := fn | return call (← term fn) (← args.mapM term)
-    if let some s := primitive? name then return atom s
-    if name == `OfNat.ofNat then
-      let some k := args[1]?.bind Expr.rawNatLit? | unsupported e
-      let ty := args[0]!
-      if [`Nat, `Int, `Rat, `Real, `ENNReal].any ty.isConstOf then return atom (toString k)
-      if ty.isAppOf `Fin then
-        return atom ("(" ++ toString k ++ " : " ++ (← term ty).inline ++ ")")
-      return ← unsupported e
-    if name == `Subtype.val && args.size ≥ 3 then
-      let f ← term args[2]!
-      return call f (← (args.extract 3 args.size).mapM term)
-    if name == `Fin.val && args.size == 2 then return ← term args[1]!
-    if name == `Subtype || name == `Exists || name == `Set.setOf then
-      let some (.lam n d b _) := args.back?.map Expr.consumeMData | unsupported e
-      if name == `Exists then return ← binder "\\exists" n d b
-      let key ← fresh n
-      let domain ← term d
-      return ← withLocalDeclD key d fun x => do
-        let pred ← term (b.instantiate1 x)
-        return atom ("\\{" ++ identifier key ++ " : " ++ domain.inline ++ " \\mid " ++ pred.text ++ "\\}")
-    if name == `ite && args.size == 5 then
-      return casesFormula (← term args[1]!) (← term args[3]!) (← term args[4]!)
-    if let some proj ← getProjectionFnInfo? name then
-      if (← isLocalSymbol name) && args.size > proj.numParams then
-        let owner ← term args[proj.numParams]!
-        let rest := args.extract (proj.numParams + 1) args.size
-        return call (field name owner) (← rest.mapM term)
-    -- Implicit arguments to user definitions can change the value of a call.
-    if ← isLocalSymbol name then return call (atom (identifier name)) (← args.mapM term)
-    let visible ← visibleArgs fn args
-    if [`Finset.sum, `Finset.prod].contains name && visible.size == 2 then
-      let domain ← term visible[0]!
-      let f := visible[1]!
-      let .forallE n d _ _ ← inferType f | unsupported e
-      let key ← fresh (if f.isLambda then f.bindingName! else n)
-      return ← withLocalDeclD key d fun x => do
-        let body ← term (mkApp f x).headBeta
-        let op := if name == `Finset.sum then "\\sum" else "\\prod"
-        return ⟨op ++ "_{" ++ identifier key ++ " \\in " ++ domain.inline ++ "} " ++ body.atPrec 61, 60⟩
-    if name == `List.cons && visible.size == 2 && visible[1]!.isAppOf `List.nil then
-      return atom ("[" ++ (← term visible[0]!).inline ++ "]")
-    if [`Nat.cast, `Int.cast, `Int.ofNat, `NatCast.natCast, `IntCast.intCast].contains name && visible.size == 1 then
-      let val ← term args.back!
-      return atom ("(" ++ val.inline ++ " : " ++ (← term (← inferType e)).inline ++ ")")
-    let rendered ← visible.mapM term
-    if let #[x] := rendered then
-      match name with
-      | `Not => return ⟨"\\neg " ++ x.atPrec 41, 36⟩
-      | `Neg.neg => return ⟨"-" ++ x.atPrec 71, 70⟩
-      | `List.length | `Finset.card => return atom ("\\lvert " ++ x.inline ++ " \\rvert")
-      | _ => pure ()
-    if let #[x, y] := rendered then
-      match name with
-      | `And => return binary "\\land" 30 x y .right
-      | `Or => return binary "\\lor" 25 x y .right
-      | `Iff => return binary "\\iff" 10 x y
-      | `Eq =>
-        if ← isProp visible[0]! then return binary "\\iff" 10 x y
-        return binary "=" 40 x y
-      | `Dvd.dvd => return binary "\\mid" 40 x y
-      | `Ne => return binary "\\ne" 40 x y
-      | `LE.le => return binary "\\leq" 40 x y
-      | `LT.lt => return binary "<" 40 x y
-      | `GE.ge => return binary "\\geq" 40 x y
-      | `GT.gt => return binary ">" 40 x y
-      -- Membership.mem receives the container before its element.
-      | `Membership.mem => return binary "\\in" 40 y x
-      | `Subset => return binary "\\subseteq" 40 x y
-      | `List.cons => return binary "\\mathbin{::}" 45 x y .right
-      | `HAdd.hAdd => return binary "+" 50 x y .left
-      | `HSub.hSub =>
-        let op := if (← inferType e).isConstOf `Nat then "\\mathbin{\\dot{-}}" else "-"
-        return binary op 50 x y .left
-      | `HMul.hMul => return binary "\\cdot" 60 x y .left
-      | `HDiv.hDiv =>
-        let ty ← inferType e
-        if ty.isConstOf `Int then return call (atom "\\operatorname{Int.ediv}") rendered
-        let frac := "\\frac{" ++ x.inline ++ "}{" ++ y.inline ++ "}"
-        if ty.isConstOf `Nat then
-          let floor := atom ("\\left\\lfloor " ++ frac ++ " \\right\\rfloor")
-          if let some (Nat.succ _) := y.text.toNat? then return floor
-          return casesFormula (binary "=" 40 y (atom "0")) (atom "0") floor
-        return atom frac
-      | `HMod.hMod => return binary "\\bmod" 60 x y .left
-      | `HPow.hPow => return ⟨x.atPrec 81 ++ "^{" ++ y.inline ++ "}", 80⟩
-      | `Prod => return binary "\\times" 55 x y .right
-      | `Prod.mk => return atom ("(" ++ x.inline ++ ", " ++ y.inline ++ ")")
-      | `Union.union => return binary "\\cup" 50 x y .left
-      | `Inter.inter => return binary "\\cap" 55 x y .left
-      | _ => pure ()
-    if namedFunction name then return call (atom (identifier name)) rendered
-    throwError "Unsupported formula constant {name} in {e}"
-end
-
-/-- Wrap the TeX source without adding display rows inside a cases cell or splitting escaped spaces. -/
-private def layout (text : String) : String := Id.run do
-  let mut lines := #[]
-  for row in (gather text).splitOn "\n" do
-    let mut line := ""
-    for part in row.splitOn " " do
-      if !line.isEmpty && !line.endsWith "\\" && line.utf8ByteSize + part.utf8ByteSize ≥ 232 then
-        lines := lines.push line
+  let rows := if lines.isEmpty then line else
+    "\\begin{gathered}\n" ++ " \\\\\n\\quad ".intercalate (lines.push line).toList ++ "\n\\end{gathered}"
+  let mut wrapped := #[]
+  for row in rows.splitOn "\n" do
+    line := ""
+    for word in row.splitOn " " do
+      if !line.isEmpty && line.utf8ByteSize + word.utf8ByteSize ≥ 232 then
+        wrapped := wrapped.push line
         line := ""
-      line := if line.isEmpty then part else line ++ " " ++ part
-    lines := lines.push line
-  return "\n".intercalate lines.toList
+      line := if line.isEmpty then word else line ++ " " ++ word
+    wrapped := wrapped.push line
+  return "\n".intercalate wrapped.toList
 
-def renderField (name : Name) (type : Expr) : MetaM String := do
-  return layout (identifier name ++ " : " ++ (← term type).text)
+private def surface (isLocal : Name → Bool) (e : Expr) : MetaM String := do
+  let env ← getEnv
+  let lctx := (← getLCtx).sanitizeNames.run' { options := (← getOptions) }
+  withLCtx' lctx <| withOptions (fun opts => opts
+      |>.setBool `pp.funBinderTypes true
+      |>.setBool `pp.privateNames true
+      |>.setBool `pp.structureInstances.defaults true
+      |>.setBool `pp.fieldNotation.generalized false
+      |>.setBool `pp.analyze true
+      |>.setBool `pp.analyze.trustOfNat false
+      |>.setBool `pp.analyze.trustOfScientific false
+      |>.setBool `pp.analyze.checkInstances true
+      |>.setBool `pp.deepTerms true
+      |>.setBool `pp.proofs.withType true
+      |>.set `pp.maxSteps (1000000 : Nat)) do
+    let e ← erasePatternRefAnnotations e
+    let calls := fun n => isLocal n && !env.isProjectionFn n && !isMatcherCore env n
+    let opts := markCalls env calls e .root (← Delaborator.topDownAnalyze e)
+    let stx ← PrettyPrinter.delab e opts
+    let stx := (sanitizeSyntax stx).run' { options := (← getOptions) }
+    return typeset isLocal (← PrettyPrinter.parenthesizeTerm stx)
 
-def renderEquation (params : Array Expr) (e : Expr) : MetaM String := do
-  let some (_, lhs, rhs) := e.eq? | unsupported e
-  let mut formula ← if ← isProp lhs then do
-      let body ← term rhs
-      let text := if body.prec == 10 then body.atPrec 11 else body.text
-      pure (Formula.mk ((← term lhs).inline ++ " \\iff " ++ text) 10)
-    else term e
-  -- Overlapping patterns produce hypotheses excluding earlier cases.
-  for param in params.reverse do
-    unless lhs.containsFVar param.fvarId! do
-      unless (← isProof param) && !e.containsFVar param.fvarId! do
-        throwError "Unsupported equation parameter {param} in {e}"
-      formula := binary "\\implies" 15 (← term (← inferType param)) formula .right
-  return layout formula.text
+def renderTyped (isLocal : Name → Bool) (name : Name) (type : Expr) (value? : Option Expr := none) :
+    MetaM String := do
+  let mut text := identifier (symbol name) ++ " : " ++ (← surface isLocal type)
+  if let some value := value? then text := text ++ "\n:= " ++ (← surface isLocal value)
+  return layout text
+
+def renderEquation (isLocal : Name → Bool) (params : Array Expr) (e : Expr) : MetaM String := do
+  let some (_, lhs, rhs) := e.eq? | throwError "Expected definitional equation, got {e}"
+  if lhs.isConst && params.isEmpty && !(← isProp lhs) then
+    return ← renderTyped isLocal lhs.constName! (← inferType lhs) (some rhs)
+  let body := if ← isProp lhs then mkIff lhs rhs else e
+  return layout (← surface isLocal (← mkForallFVars params body))
 
 end FormulaRenderer

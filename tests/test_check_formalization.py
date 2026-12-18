@@ -200,6 +200,15 @@ def test_entry_schema_is_exact(original, replacement, code, tmp_path):
     assert code in result.stdout
 
 
+@pytest.mark.parametrize(("markup", "name"), [
+    (r"\Theta", "Θ"), (r"\Xi_j", "Ξ_j"), (r"\Omega_{i}", "Ω_i"),
+    (r"\varphi", "φ"), (r"\varepsilon", "ε"), (r"\lambda", "λ"),
+    (r"\mathrm{gain}_k", "gain_k"), (r"\operatorname{cost}(x)", "cost"),
+])
+def test_markup_and_lean_names_agree(markup, name):
+    assert checker.normalized_symbol(markup) == checker.normalized_symbol(name)
+
+
 def test_entry_rejects_symbols_missing_from_lean(tmp_path):
     document = VALID_DOCUMENT.replace("术语：路径 P", "术语：路径 Q", 1)
     result = run_check(document, tmp_path)

@@ -5,14 +5,19 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
 
-LEAN_EXPORT_SOURCE = Path(__file__).with_name("ExportFormalization.lean").read_text(encoding="utf-8")
 RENDERER = Path(__file__).with_name("FormulaRenderer.lean")
-CATEGORIES = ("Given", "Decision", "Derived", "Constraints", "Objective")
 SEMANTIC_FILES = ("Given", "Decision", "Derived", "Constraints", "Objective")
+CATEGORIES = SEMANTIC_FILES
+LEAN_EXPORT_SOURCE = (
+    "".join(f"import {module}\n" for module in SEMANTIC_FILES)
+    + Path(__file__).with_name("ExportFormalization.lean").read_text(encoding="utf-8")
+    + "\n#export_formalization " + " ".join(SEMANTIC_FILES) + "\n"
+)
 SUPPORT_DIR = Path(__file__).resolve().parent.parent
 LEAN_SOURCE_LINE = re.compile(r"^\*\*Lean 语义源\*\*：`([^`]+)`", re.MULTILINE)
 LEAN_SOURCE = re.compile(
@@ -105,9 +110,8 @@ def validate_mathlib(source, config):
     toolchain = (source / "lean-toolchain").read_text(encoding="utf-8").strip()
     if (package / "lean-toolchain").read_text(encoding="utf-8").strip() != toolchain:
         raise ExportError("Project and mathlib must use the same Lean toolchain")
-    basic = package / ".lake" / "build" / "lib" / "lean" / "Mathlib" / "Data" / "Real" / "Basic.olean"
-    if not basic.exists():
-        raise ExportError("mathlib precompiled cache is missing Real.Basic; run scripts/setup_environment.sh")
+    if not (package / ".lake" / "build" / "lib" / "lean" / "Mathlib").is_dir():
+        raise ExportError("mathlib precompiled cache is missing; run scripts/setup_environment.sh")
 
 
 def semantic_sources(source):
@@ -142,24 +146,41 @@ def write_cache(path, content):
             temporary.unlink(missing_ok=True)
 
 
+def cache_module(build_lib, module, target):
+    """Publish a module and all its Lean sidecars together, including private declarations and source ranges."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        for artifact in build_lib.glob(f"{module}.*"):
+            if artifact.suffix not in {".trace", ".hash"}:
+                shutil.copyfile(artifact, Path(tmp) / artifact.name)
+        try:
+            Path(tmp).rename(target)
+        except OSError:
+            if not (target / f"{module}.olean").is_file():
+                raise
+
+
 def parse_export(output):
-    symbols = []
-    formulas = []
-    consumed = []
-    for line in output.splitlines():
-        if line.startswith("SYMBOLS\t"):
-            symbols = line.rstrip("\n").split("\t")[1:]
-        elif line.startswith("FORMULA\t"):
-            _, category, symbol, formula = line.split("\t", 3)
-            formulas.append((category, symbol, formula.replace("⏎", "\n")))
-        elif line.startswith("CONSUMED\t"):
-            _, category, symbol = line.split("\t", 2)
-            consumed.append((category, symbol))
+    records = [line.removeprefix("LEAN_EXPORT\t") for line in output.split("\n") if line.startswith("LEAN_EXPORT\t")]
+    try:
+        [record] = records
+        symbols, rendered, used = json.loads(record)
+        if not all(isinstance(items, list) for items in (symbols, rendered, used)):
+            raise ValueError("expected three arrays")
+        formulas = [(category, symbol, formula) for category, symbol, formula in rendered]
+        consumed = [(category, symbol) for category, symbol in used]
+        if not all(isinstance(s, str) and s for s in symbols):
+            raise ValueError("invalid symbol")
+        for row in formulas + consumed:
+            if not all(isinstance(s, str) and s for s in row):
+                raise ValueError("invalid entry")
+    except (TypeError, ValueError) as error:
+        raise ExportError(f"Invalid Lean export: {error}") from error
     present = {category for category, _, _ in formulas}
-    formula_symbols = {symbol for _, symbol, _ in formulas}
-    if not symbols or present != set(CATEGORIES) or formula_symbols != set(symbols):
-        raise ExportError(f"Unexpected exporter output: symbols={symbols}, formulas={formulas}")
-    if not {symbol for _, symbol in consumed}.issubset(formula_symbols):
+    keys = {(category, symbol) for category, symbol, _ in formulas}
+    if present != set(CATEGORIES) or {symbol for _, symbol in keys} != set(symbols) or len(keys) != len(symbols):
+        raise ExportError("Formula categories and symbols do not match the exported declarations")
+    if not set(consumed).issubset(keys):
         raise ExportError("Consumed symbols are not a subset of exported symbols")
     return symbols, formulas, consumed
 
@@ -190,7 +211,7 @@ def export_formalization(source):
     sources = semantic_sources(source)
     support = SUPPORT_DIR
     lake = checked_lake(support)
-    cache = support / ".lake" / "formalization-cache" / "v2"
+    cache = support / ".lake" / "formalization-cache" / "v3"
     exported = export_snapshot(sources, support, lake, cache)
     if semantic_sources(source) != sources:
         raise ExportError("Semantic sources changed during export")
@@ -221,11 +242,11 @@ def export_snapshot(sources, support, lake, cache):
         inputs = {name: sources[:index + 1] for index, name in enumerate(SEMANTIC_FILES)}
         inputs[RENDERER.stem] = (renderer,)
         for module, dependencies in inputs.items():
-            module_cache = cache / "modules" / f"{cache_key(support, dependencies, module)}.olean"
+            module_cache = cache / "modules" / cache_key(support, dependencies, module)
             module_caches[module] = module_cache
-            try:
-                (build_lib / f"{module}.olean").write_bytes(module_cache.read_bytes())
-            except FileNotFoundError:
+            if (module_cache / f"{module}.olean").is_file():
+                shutil.copytree(module_cache, build_lib, dirs_exist_ok=True)
+            else:
                 (build / f"{module}.lean").write_bytes(dependencies[-1])
                 missing.append(module)
         if missing:
@@ -234,7 +255,7 @@ def export_snapshot(sources, support, lake, cache):
                 support, lake, build, build_lib.parent.parent, "Formalization", missing, targets, env=env,
             )
             for module in missing:
-                write_cache(module_caches[module], (build_lib / f"{module}.olean").read_bytes())
+                cache_module(build_lib, module, module_caches[module])
         env["LEAN_PATH"] = os.pathsep.join([str(build_lib), *dependency_paths])
         result = run([lean, f"--root={build}", "--stdin"], support, input_text=LEAN_EXPORT_SOURCE, env=env)
     exported = parse_export(result.stdout)

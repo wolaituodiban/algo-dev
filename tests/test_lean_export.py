@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -54,14 +55,14 @@ def fake_lake_build(command, cwd):
 @contextmanager
 def simulated_export(tmp_path, constraints=("C1",)):
     """Capture the exporter's commands while simulating the requested Lean modules."""
-    output = "\n".join([
-        "\t".join(["SYMBOLS", "G", "P", "L", *constraints, "P^*"]),
-        "FORMULA\tGiven\tG\tG",
-        "FORMULA\tDecision\tP\tP",
-        "FORMULA\tDerived\tL\tL",
-        *(f"FORMULA\tConstraints\t{name}\t{name}" for name in constraints),
-        "FORMULA\tObjective\tP^*\tP^*",
-    ])
+    rows = [
+        ["Given", "G", "G"],
+        ["Decision", "P", "P"],
+        ["Derived", "L", "L"],
+        *(["Constraints", name, name] for name in constraints),
+        ["Objective", "P^*", "P^*"],
+    ]
+    output = "LEAN_EXPORT\t" + json.dumps([[symbol for _, symbol, _ in rows], rows, []])
     log = SimpleNamespace(commands=[], builds=[], direct_compiles=[])
 
     def fake_run(command, cwd, timeout=180, input_text=None, env=None):
