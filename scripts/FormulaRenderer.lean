@@ -52,9 +52,24 @@ private def call (fn : Formula) (args : Array Formula) : Formula :=
   if args.isEmpty then fn else
     atom (fn.atPrec 90 ++ "(" ++ ", ".intercalate (args.toList.map Formula.inline) ++ ")")
 
+private def gather (text : String) : String := Id.run do
+  let mut lines := #[]
+  let mut line := ""
+  for part in text.splitOn "\n" do
+    if !line.isEmpty && line.utf8ByteSize + part.utf8ByteSize >= 96 then
+      lines := lines.push line
+      line := ""
+    line := if line.isEmpty then part else line ++ " " ++ part
+  if lines.isEmpty then return line
+  let body := " \\\\\n\\quad ".intercalate (lines.push line).toList
+  return "\\begin{gathered}\n" ++ body ++ "\n\\end{gathered}"
+
+private def branch (f : Formula) : String :=
+  if f.text.utf8ByteSize < 200 then f.inline else (gather f.text).replace "\n" " "
+
 private def casesFormula (cond yes no : Formula) : Formula :=
-  atom ("\\begin{cases}" ++ yes.inline ++ " & " ++ cond.inline ++ " \\\\ " ++
-    no.inline ++ " & \\text{otherwise}\\end{cases}")
+  atom ("\\begin{cases}" ++ branch yes ++ " & " ++ branch cond ++ " \\\\ " ++
+    branch no ++ " & \\text{otherwise}\\end{cases}")
 
 private def primitive? : Name → Option String
   | `Nat => some "\\mathbb{N}"
@@ -73,6 +88,7 @@ private def primitive? : Name → Option String
 private def namedFunction (n : Name) : Bool :=
   [`List, `List.Nodup, `List.head?, `List.getLast?, `List.get?, `List.reverse, `List.take, `List.drop,
    `List.map, `List.range, `Option, `Option.some, `Fin, `Finset, `Set, `Vector, `Bool, `String, `WithTop,
+   `Prod.fst, `Prod.snd, `List.getD, `Option.getD, `Option.isSome, `BEq.beq,
    `Nat.min, `Nat.max, `Min.min, `Max.max, `Int.toNat].contains n
 
 def semanticModules : List Name := [`Given, `Decision, `Derived, `Constraints, `Objective]
@@ -201,6 +217,7 @@ mutual
       | `Eq =>
         if ← isProp visible[0]! then return binary "\\iff" 10 x y
         return binary "=" 40 x y
+      | `Dvd.dvd => return binary "\\mid" 40 x y
       | `Ne => return binary "\\ne" 40 x y
       | `LE.le => return binary "\\leq" 40 x y
       | `LT.lt => return binary "<" 40 x y
@@ -235,17 +252,18 @@ mutual
     throwError "Unsupported formula constant {name} in {e}"
 end
 
+/-- Wrap the TeX source without adding display rows inside a cases cell or splitting escaped spaces. -/
 private def layout (text : String) : String := Id.run do
   let mut lines := #[]
-  let mut line := ""
-  for part in text.splitOn "\n" do
-    if !line.isEmpty && line.utf8ByteSize + part.utf8ByteSize >= 96 then
-      lines := lines.push line
-      line := ""
-    line := if line.isEmpty then part else line ++ " " ++ part
-  if lines.isEmpty then return line
-  let body := " \\\\\n\\quad ".intercalate (lines.push line).toList
-  return "\\begin{gathered}\n" ++ body ++ "\n\\end{gathered}"
+  for row in (gather text).splitOn "\n" do
+    let mut line := ""
+    for part in row.splitOn " " do
+      if !line.isEmpty && !line.endsWith "\\" && line.utf8ByteSize + part.utf8ByteSize ≥ 232 then
+        lines := lines.push line
+        line := ""
+      line := if line.isEmpty then part else line ++ " " ++ part
+    lines := lines.push line
+  return "\n".intercalate lines.toList
 
 def renderField (name : Name) (type : Expr) : MetaM String := do
   return layout (identifier name ++ " : " ++ (← term type).text)

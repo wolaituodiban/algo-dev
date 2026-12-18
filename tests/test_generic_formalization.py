@@ -215,6 +215,11 @@ def finite := (5 : Fin 5) = 0 ∧ (5 : Fin 6) = 0
 def difference (a b c : Nat) := a - (b - c)
 def quotient (a b c : Nat) := (a + b) / c
 def choose (a b : Nat) := if a ≤ b then a else b
+def allowed (p : Nat × Nat) (l : Option Nat) (xs : List Nat) :=
+  if p.1 ∣ p.2 then
+    l.isSome = (p.1 == 1) ∧ xs.getD p.2 0 = l.getD 0 ∧
+    (∀ n : Nat, n ∈ xs → n ∣ p.1 ∨ n ∣ p.2) ∧ p.1 + p.2 = l.getD (xs.getD p.1 p.2)
+  else False
 def total (s : Finset Nat) := ∑ i ∈ s, (i + 1) * 2
 def witness (n : Nat) := ∃ i : Nat, i < n ∧ ¬ (n = 0)
 """)
@@ -231,6 +236,13 @@ def witness (n : Nat) := ∃ i : Nat, i < n ∧ ¬ (n = 0)
     assert r"\begin{cases}0 & c = 0" in derived["quotient"]
     assert r"\left\lfloor \frac{a + b}{c} \right\rfloor" in derived["quotient"]
     assert r"\begin{cases}a & a \leq b \\ b & \text{otherwise}\end{cases}" in derived["choose"]
+    allowed = derived["allowed"]
+    assert max(len(line.encode()) for line in allowed.splitlines()) <= 256
+    assert r"\begin{cases}\begin{gathered}" in allowed
+    inline = allowed.replace("\n", " ")
+    assert r"\mathrm{fst}(p) \mid \mathrm{snd}(p)" in inline
+    assert r"\mathrm{isSome}(l) = \mathrm{beq}(\mathrm{fst}(p), 1)" in inline
+    assert r"\mathrm{getD}(\mathrm{xs}, \mathrm{snd}(p), 0) = \mathrm{getD}(l, 0)" in inline
     assert r"\sum_{i \in s} ((i + 1) \cdot 2)" in derived["total"]
     assert r"\exists i : \mathbb{N},\ i < n \land \neg (n = 0)" in derived["witness"]
 
