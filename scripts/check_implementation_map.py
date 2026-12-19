@@ -5,6 +5,8 @@ import ast
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cache
+import json
 from pathlib import Path
 import re
 import sys
@@ -15,12 +17,14 @@ if __package__:
         FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, document_line_length_errors,
         relative_path, split_sections, table_cells,
     )
+    from .dotnet_env import run_dotnet
     from .implementation_inventory import Source, Sources, python_inventory
 else:
     from check_proposal import (
         FENCE, GPU_VARIABLE_HEADER, IDENTIFIER, RESOURCE_HEADER, Section, chapters, document_line_length_errors,
         relative_path, split_sections, table_cells,
     )
+    from dotnet_env import run_dotnet
     from implementation_inventory import Source, Sources, python_inventory
 
 
@@ -593,6 +597,79 @@ class SourceInterface:
     ports: dict[str, set[Position]]
     unresolved: dict[str, list[str]]
     aliases: dict[str, set[Position]]
+    column: int = 0
+
+
+@cache
+def csharp_reader() -> Path:
+    """Build the SDK's Roslyn reader once, outside the inspected project."""
+    root = Path(__file__).resolve().parents[1]
+    build = run_dotnet(
+        "build", "scripts/CSharpInventory.csproj", "--nologo", "-v:q",
+        capture_output=True, encoding="utf-8", errors="replace",
+    )
+    if build.returncode:
+        raise ValueError(f"C# 接口检查器构建失败：{build.stderr or build.stdout}")
+    return root / "tmp/dotnet/bin/CSharpInventory/debug/CSharpInventory.dll"
+
+
+@cache
+def csharp_methods(source: str) -> list[dict]:
+    reader = csharp_reader()
+    result = run_dotnet(reader, input=source, capture_output=True, encoding="utf-8")
+    if result.returncode:
+        raise ValueError(f"C# 源码解析失败：{result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def csharp_method(source: str, function: str) -> dict:
+    matches = [m for m in csharp_methods(source) if ("." + m["name"]).endswith("." + function)]
+    if len(matches) != 1:
+        raise ValueError(f"函数 {function} 应有一个可定位的源码定义，找到 {len(matches)} 个")
+    return matches[0]
+
+
+def check_csharp_test(path: Path, source: str, function: str, tested_type: str = "") -> str:
+    """Check the declared test entry without loading the test project or running it."""
+    method = csharp_method(source, function)
+    if "." not in function:
+        raise ValueError("C# 测试入口须登记类名和方法名")
+    expected = tested_type or path.stem.removesuffix("Tests")
+    if not expected or path.stem != expected + "Tests":
+        raise ValueError(f"C# 测试文件应为 {tested_type or '<类型名>'}Tests.cs")
+
+    def has(namespace: str, *names: str, field: str = "attributes") -> bool:
+        return any(name in method[field] or f"{namespace}.{name}" in method[field] for name in names)
+
+    nunit = "NUnit.Framework"
+    mstest = "Microsoft.VisualStudio.TestTools.UnitTesting"
+    if (has(nunit, "SetUp", "TearDown", "OneTimeSetUp", "OneTimeTearDown", "TestFixtureSetUp", "TestFixtureTearDown")
+            or has(mstest, "TestInitialize", "TestCleanup", "ClassInitialize", "ClassCleanup",
+                   "AssemblyInitialize", "AssemblyCleanup")):
+        raise ValueError(f"{function} 是初始化或清理方法，不能登记为测试入口")
+    mstest_entry = has(mstest, "TestMethod", "DataTestMethod")
+    if mstest_entry:
+        if not has(mstest, "TestClass", field="typeAttributes"):
+            raise ValueError(f"{function} 所在的 MSTest 类缺少 [TestClass]")
+        if method["isStatic"]:
+            raise ValueError(f"{function} 不是 MSTest 实例方法")
+    elif not (has("Xunit", "Fact", "Theory") or has(nunit, "Test", "TestCase", "TestCaseSource", "Theory")):
+        raise ValueError(f"{function} 缺少可识别的 C# 测试特性")
+    if not (method["isPublic"] or method["isInternal"] and mstest_entry):
+        raise ValueError(f"{function} 的访问级别不适用于测试入口")
+    if has("Xunit", "Fact") and method["parameters"]:
+        raise ValueError(f"{function} 的 [Fact] 测试不能有形参")
+    return method["name"]
+
+
+def csharp_interface(source: str, function: str) -> SourceInterface:
+    method = csharp_method(source, function)
+    ports = {
+        "输入": {(p["name"],) for p in method["parameters"] if p["input"]},
+        "输出": {(p["name"],) for p in method["parameters"] if p["output"]},
+    }
+    ports["输出"].update(tuple(name.split(".")) for name in method["outputs"])
+    return SourceInterface(method["line"], ports, {d: [] for d in DIRECTIONS}, {}, method["column"])
 
 
 def native_definition(source: str, function: str) -> tuple[int, str, str, str, str]:
@@ -698,6 +775,8 @@ def inspect_source(
 ) -> SourceInterface:
     source = load_source(path, sources)
     if isinstance(source, str):
+        if path.suffix.lower() == ".cs":
+            return csharp_interface(source, function)
         return native_interface(path, source, function)
     definition = python_function(source, function)
     ports, errors = python_inventory(path, source, definition, function, selectors, result_class=result_class)
@@ -737,6 +816,9 @@ def input_signature(
     path: Path, function: str, source: ast.Module | str, ports: set[Position], *, native_call: bool,
 ) -> list[tuple[str, str, str | None]]:
     if isinstance(source, str):
+        if path.suffix.lower() == ".cs":
+            return [(p["modifier"] or "仅位置", p["name"], p["value"])
+                    for p in csharp_method(source, function)["parameters"] if p["input"]]
         _, _, arguments, _, _ = native_definition(source, function)
         if arguments.strip() in {"", "void"}:
             return []
@@ -1015,9 +1097,6 @@ def test_mapping_errors(
         else:
             if entry.role:
                 errors.append(f"{context}：每金登记一个入口，不加职责后缀")
-            previous = owners.setdefault((path, function), stone)
-            if previous != stone:
-                errors.append(f"{context}：测试入口已登记给 {previous}")
         try:
             source = load_source(path, sources)
             if isinstance(source, ast.Module):
@@ -1026,10 +1105,19 @@ def test_mapping_errors(
                     check_resource_test(path, source, function, methods[stone], registered)
             elif stone in methods:
                 raise ValueError("资源试金石须登记 pytest 函数")
+            elif path.suffix.lower() == ".cs":
+                tested_type = ""
+                if binding.source and binding.source.suffix.lower() == ".cs" and "." in binding.function:
+                    tested_type = binding.function.rsplit(".", 2)[-2]
+                function = check_csharp_test(path, source, function, tested_type)
             else:
                 native_definition(source, function)
         except (OSError, SyntaxError, ValueError, RecursionError) as error:
             errors.append(f"{context}：无法静态确认单元测试：{error}")
+        if stone in spec.touchstones:
+            previous = owners.setdefault((path, function), stone)
+            if previous != stone:
+                errors.append(f"{context}：测试入口已登记给 {previous}")
     return errors
 
 
@@ -1077,7 +1165,7 @@ def check_map(path: Path) -> list[str]:
                 target = f"{binding.source}::{binding.function}"
                 binding.problems.append(f"{algorithm} {target} 无法静态确认函数接口：{error}")
         if interface is not None:
-            key = (binding.source, interface.line)
+            key = (binding.source, interface.line, interface.column)
             if key in owners:
                 target = f"{binding.source}:{interface.line}::{binding.function}"
                 binding.problems.append(f"{algorithm} 与 {owners[key]} 映射到同一函数 {target}")

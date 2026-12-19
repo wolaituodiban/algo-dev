@@ -2,5 +2,8 @@ tmp/
 .venv/
 .lake/
 .elan/
+.dotnet/
+.nuget/
+.cache/
 *.log
 __pycache__/

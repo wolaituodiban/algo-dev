@@ -51,11 +51,15 @@ dataclass：`../solver/relax_frontier.py::RelaxFrontierResult`
 
 ## A2 ReconstructPathImpl
 
-函数：`../solver/reconstruct_path.py::reconstruct_path_impl`
-dataclass：`../solver/reconstruct_path.py::ReconstructPathResult`
+函数：`../solver/ReconstructPath.cs::Examples.Solver.ReconstructPath.ReconstructPathImpl`
 
-| 方向 | 方案变量 | 形参 / dataclass属性名称 |
+| 方向 | 方案变量 | 代码变量 |
 |---|---|---|
 | 输入 | 父指针 | `parent` |
 | 输入 | 终点 | `target` |
-| 输出 | 路径 | `path` |
+| 输出 | 路径 | `return` |
+
+| 试金石 | 单元测试 |
+|---|---|
+| 金11 | `../tests/solver/reconstruct_path/ReconstructPathTests.cs::ReconstructPathTests::T11ParentChain` |
+| 金12 | `../tests/solver/reconstruct_path/ReconstructPathTests.cs::ReconstructPathTests::T12SingleVertex` |

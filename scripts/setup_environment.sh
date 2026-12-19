@@ -9,6 +9,7 @@ source "$ROOT/elan-release.env"
 TOOLCHAIN=$(tr -d '[:space:]' < "$ROOT/lean-toolchain")
 
 uv sync --frozen
+uv run --frozen python scripts/dotnet_env.py
 git --version
 
 install_elan() {

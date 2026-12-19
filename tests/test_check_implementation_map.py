@@ -318,7 +318,10 @@ CASE = Stone(entry=Pipeline.run, budget=budget, minimum=(small, 58),
             stream.write(f"\ndef test_{role}():\n" + "".join(f"    CASE.{method}()\n" for method in calls))
     replace(files["map"], "\n\n## A2\n", "\n" + "\n".join(rows) + "\n\n## A2\n")
     target = "dataclass：`../src/实现.py::RunResult`"
-    replace(files["map"], target, target + "\n预算函数：`../src/实现.py::budget`\n试金石对象：../tests/resource_cases.py::CASE")
+    replace(
+        files["map"], target,
+        target + "\n预算函数：`../src/实现.py::budget`\n试金石对象：../tests/resource_cases.py::CASE",
+    )
     with files["source"].open("a", encoding="utf-8") as stream:
         stream.write("\ndef budget(x, /, *, config):\n    return 58\n")
     return {**files, "cases": cases, "helper": copied}
@@ -849,3 +852,179 @@ def test_cli_native_reports_extra_or_unverified_parameters(files, parameter, mes
     result = run_map(files)
     assert result.returncode == 1, result.stdout + result.stderr
     assert message in result.stdout
+
+
+def test_solver_example_maps_python_and_csharp_without_running_them():
+    from scripts.check_implementation_map import check_map, read_map
+
+    path = SCRIPT.parents[1] / "examples/docs/sssp-workfront-sweep-implementation-map.md"
+    assert check_map(path) == []
+    _, bindings, _ = read_map(path)
+    assert {b.source.suffix for b in bindings} == {".py", ".cs"}
+    assert {test.path.suffix for b in bindings for test in b.tests} == {".py", ".cs"}
+
+
+@pytest.fixture
+def csharp_tests(files):
+    tests = files["tests"].with_name("PipelineTests.cs")
+    tests.write_text("""using Xunit;
+namespace Demo;
+public class PipelineTests {
+    [Fact] public void Check() => Assert.True(true);
+}
+""", encoding="utf-8")
+    replace(files["map"], "../tests/test_pipeline.py::test_run", "../tests/PipelineTests.cs::PipelineTests::Check")
+    return tests
+
+
+@pytest.fixture
+def csharp(files, csharp_tests):
+    source = files["source"].with_name("Pipeline.cs")
+    source.write_text("""using System;
+using System.Collections.Generic;
+namespace Demo;
+class Other { public void Run() {} }
+class Pipeline {
+    // int Run(int fake) => fake;
+    const string Text = "void Run() {}";
+    public static (int length, bool valid) Run(
+        int x, in Dictionary<string, int[]> config) => (x, true);
+    public void Update(ref int result, int value) { result += value; }
+}
+""", encoding="utf-8")
+    mapping = files["map"]
+    replace(mapping, "实现.py::Pipeline.run", "Pipeline.cs::Demo.Pipeline.Run")
+    replace(mapping, "实现.py`::`update", "Pipeline.cs::Pipeline.Update")
+    for result in ("Run", "Update"):
+        replace(mapping, f"dataclass：`../src/实现.py::{result}Result`\n", "")
+        replace(mapping, "形参 / dataclass属性名称", "代码变量")
+    replace(mapping, "| 长度 | length |", "| 长度 | return.length |")
+    replace(mapping, "| 有效性 | valid |", "| 有效性 | return.valid |")
+    replace(mapping, "| 缓冲区 | out |", "| 缓冲区 | result |")
+    return source
+
+
+def test_csharp_directions_and_test_location(files, csharp):
+    assert run_map(files).stdout == "校验通过\n"
+    replace(csharp, "ref int result, int value", "out int result, int value")
+    replace(csharp, "result += value", "result = value")
+    replace(files["map"], "PipelineTests::Check", "Other::Check")
+    result = run_map(files)
+    assert result.returncode == 1
+    assert "A2 输入 缓冲区 → result" in result.stdout
+    assert "A2 输出" not in result.stdout
+    assert "函数 Other.Check 应有一个可定位的源码定义，找到 0 个" in result.stdout
+
+
+@pytest.mark.parametrize("entry", [
+    "[global::Xunit.FactAttribute] public void Check() {}",
+    "[Theory, InlineData(1)] public void Check(int n) {}",
+    "[method: N.Test] public void Check() {}",
+    "[N.TestCase(1)] public void Check(int n) {}",
+    "[N.TestCaseSource(nameof(Data))] public void Check(int n) {}",
+    "[Case] public void Check() {}",
+    "[Example] public void Check() {}",
+    "[M.DataTestMethod, M.DataRow(1)] public void Check(int n) {}",
+])
+def test_csharp_recognizes_test_attributes_and_aliases(files, csharp_tests, entry):
+    from scripts.check_implementation_map import check_map
+
+    replace(csharp_tests, "namespace Demo;", """using N = NUnit.Framework;
+using M = Microsoft.VisualStudio.TestTools.UnitTesting;
+using Case = global::Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute;
+using ExampleAttribute = Xunit.FactAttribute;
+namespace Demo;
+[M.TestClass]""")
+    replace(csharp_tests, "[Fact] public void Check() => Assert.True(true);", entry)
+    assert check_map(files["map"]) == []
+
+
+@pytest.mark.parametrize(("entry", "error"), [
+    ("private void Check() {}", "缺少可识别"),
+    ("public void Check() => throw new System.Exception();", "缺少可识别"),
+    ('/* [Fact] */ public void Check() { var text = "[Test]"; }', "缺少可识别"),
+    ("[Other.Fact] public void Check() {}", "缺少可识别"),
+    ("[return: Fact] public int Check() => 0;", "缺少可识别"),
+    ("[SetUp, Test] public void Check() {}", "初始化或清理"),
+    ("[TestCleanup] public void Check() {}", "初始化或清理"),
+    ("[TestMethod] public void Check() {}", "缺少 [TestClass]"),
+    ("[Fact] private void Check() {}", "访问级别"),
+    ("[Fact] public void Check(int n) {}", "不能有形参"),
+    ("[Test] public void Check() {} public void Check(int n) {}", "找到 2 个"),
+    ("public void Helper() { [Fact] void Check() {} }", "找到 0 个"),
+])
+def test_csharp_rejects_non_test_entries(files, csharp_tests, entry, error):
+    from scripts.check_implementation_map import check_map
+
+    replace(csharp_tests, "[Fact] public void Check() => Assert.True(true);", entry)
+    errors = check_map(files["map"])
+    assert len(errors) == 1 and "A0 金1" in errors[0] and error in errors[0]
+
+
+@pytest.mark.parametrize(("modifiers", "error"), [
+    ("internal", None), ("protected internal", "访问级别"), ("public static", "实例方法"),
+])
+def test_mstest_entry_modifiers(files, csharp_tests, modifiers, error):
+    from scripts.check_implementation_map import check_map
+
+    replace(csharp_tests, "using Xunit;", "using Microsoft.VisualStudio.TestTools.UnitTesting;")
+    replace(csharp_tests, "public class", "[TestClass] public class")
+    replace(csharp_tests, "[Fact] public void Check() => Assert.True(true);", f"[TestMethod] {modifiers} void Check() {{}}")
+    errors = check_map(files["map"])
+    if error is None:
+        assert errors == []
+    else:
+        assert len(errors) == 1 and error in errors[0]
+
+
+def test_csharp_test_requires_owner_and_matching_file(files, csharp, csharp_tests):
+    from scripts.check_implementation_map import check_map
+
+    replace(files["map"], "PipelineTests::Check", "Check")
+    assert any("类名和方法名" in error for error in check_map(files["map"]))
+    csharp_tests.rename(csharp_tests.with_name("OtherTests.cs"))
+    replace(files["map"], "PipelineTests.cs::Check", "OtherTests.cs::PipelineTests::Check")
+    assert any("应为 PipelineTests.cs" in error for error in check_map(files["map"]))
+
+
+def test_csharp_qualified_names_cannot_reuse_the_same_test(files, csharp_tests):
+    from scripts.check_implementation_map import check_map
+
+    replace(files["map"], "../tests/test_pipeline.py::test_update", "../tests/PipelineTests.cs::Demo.PipelineTests.Check")
+    assert any("测试入口已登记给 金1" in error for error in check_map(files["map"]))
+
+
+def test_csharp_test_cannot_replace_resource_pytest(memory_cases, csharp_tests):
+    from scripts.check_implementation_map import check_map
+
+    replace(memory_cases["map"], "../tests/test_pipeline.py::test_minimum", "../tests/PipelineTests.cs::Other::Minimum")
+    assert any("资源试金石须登记 pytest 函数" in error for error in check_map(memory_cases["map"]))
+
+
+def test_csharp_rejects_overloads_and_missing_ports(files, csharp):
+    replace(csharp, "int length", "int size")
+    replace(csharp, "int x,", "int x, int extra,")
+    result = run_map(files)
+    assert "A0 输出 长度 → return.length" in result.stdout
+    assert "A0 输出 — → return.size" in result.stdout
+    assert "A0 输入 — → extra" in result.stdout
+    replace(csharp, "class Pipeline {", "class Pipeline { void Run() {}")
+    assert "函数 Demo.Pipeline.Run 应有一个可定位的源码定义，找到 2 个" in run_map(files).stdout
+
+
+def test_csharp_same_line_methods_and_budget_signature(csharp):
+    from scripts.check_implementation_map import input_signature, inspect_source
+
+    text = """class Solver {
+    public int Size(int x, int y = 2) => x + y; public void Reset() {}
+}"""
+    csharp.write_text(text, encoding="utf-8")
+    sources = {}
+    size = inspect_source(csharp, "Solver.Size", {}, sources)
+    reset = inspect_source(csharp, "Solver.Reset", {}, sources)
+    assert size.line == reset.line and size.column != reset.column
+    assert size.ports == {"输入": {("x",), ("y",)}, "输出": {("return",)}}
+    assert reset.ports == {"输入": set(), "输出": set()}
+    assert input_signature(csharp, "Solver.Size", text, size.ports["输入"], native_call=True) == [
+        ("仅位置", "x", None), ("仅位置", "y", "2"),
+    ]
