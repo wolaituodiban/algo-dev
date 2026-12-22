@@ -1,5 +1,4 @@
 import Solver.Invariant
-import Solver.A0.P6_021
 
 open ShortestPath
 open scoped Classical
@@ -28,18 +27,18 @@ theorem expanded (σ : Schedule D) (n : ℕ) (hu : u ∈ (sweep σ n).front) (e 
   have activeEdge := es.property.mem_iff.mpr (mem_active.mpr ⟨hu,e⟩)
   obtain ⟨g,hg⟩ := recorded (b := beginRound s.m) es.val (Or.inl activeEdge)
   have a := batchInvariant σ n s (sweepTree σ n)
-  exact ((A0.p6_021 s.m es.val).1.candidate u v g hg).trans (a.candidates u v g hg).2
+  exact ((minimum s.m es.val).candidate u v g hg).trans (a.candidates u v g hg).2
 
 theorem front_iff (σ : Schedule D) (n : ℕ) (v : D.V) :
     v ∈ (sweep σ (n+1)).front ↔ (sweep σ (n+1)).m.d v < (sweep σ n).m.d v :=
-  (A0.p6_021 (sweep σ n).m (σ n (sweep σ n)).val).2.2 v
+  mem_compact.trans ((minimum (sweep σ n).m (σ n (sweep σ n)).val).marked v)
 
 theorem nonincreasing (σ : Schedule D) {i j : ℕ} (h : i ≤ j) (v : D.V) :
     (sweep σ j).m.d v ≤ (sweep σ i).m.d v := by
   induction h with
   | refl => exact le_rfl
   | @step n _ ih =>
-    exact ((A0.p6_021 (sweep σ n).m (σ n (sweep σ n)).val).1.previous v).trans ih
+    exact ((minimum (sweep σ n).m (σ n (sweep σ n)).val).previous v).trans ih
 
 theorem stable (σ : Schedule D) {i j : ℕ} (h : i ≤ j) (endAt : (sweep σ i).front = []) :
     sweep σ j = sweep σ i := by

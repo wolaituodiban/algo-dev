@@ -1,11 +1,23 @@
-import Solver.A0.P6_031
-import Solver.A0.P6_032
+import Solver.Convergence
+import Solver.A1.P6_13
 import Solver.A2.P6_23
 
 open ShortestPath
 open scoped Classical
 
 namespace Solver.A0
+
+theorem p6_031 : claim6_031 := by
+  intro D σ
+  refine ⟨List.length_erase_of_mem (D.vertices.property.2 D.s), byLimit σ, ?_, ?_⟩
+  · intro n hn
+    exact ⟨fun e => Nat.find_min (limit σ) hn (Or.inl e), A1.p6_13 σ n⟩
+  · intro h
+    simp [result, h]
+
+theorem p6_032 : claim6_032 := by
+  intro D σ n
+  exact ⟨lower_bound σ n, exhausted σ n⟩
 
 theorem p6_03 : claim6_03 := by
   intro D σ

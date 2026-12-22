@@ -1,5 +1,4 @@
-import Solver.A0.P6_03
-import Solver.A0.P6_022
+import Solver.Convergence
 
 open ShortestPath
 open scoped Classical
@@ -10,7 +9,7 @@ variable {D : Given}
 
 theorem returned (σ : Schedule D) (X : Decision D) :
     result σ (.path X) ↔ (finalMemory σ).d D.t ≠ ⊤ ∧ ∃ k, Back (finalMemory σ) D.t [] k X.P := by
-  have stop := (A0.p6_03 σ).2.1
+  have stop := finished σ
   by_cases h : (finalMemory σ).d D.t = ⊤
   · simp [result, stop, h]
   rw [result, ite_eq_right (not_not.mpr stop), ite_eq_right h]
@@ -24,7 +23,7 @@ theorem returned (σ : Schedule D) (X : Decision D) :
 theorem final_le (σ : Schedule D) {v : D.V} {p : List D.V} (hp : Walk D v p) :
     (finalMemory σ).d v ≤ ↑(L D p) :=
   (nonincreasing σ (min_le_right p.length (rounds σ)) v).trans
-    (A0.p6_022 σ p.length v p hp (Nat.le_succ p.length))
+    (stopped_walk_le σ hp (Nat.le_succ p.length))
 
 theorem finite_of_walk (σ : Schedule D) {v : D.V} {p : List D.V} (hp : Walk D v p) :
     (finalMemory σ).d v ≠ ⊤ :=

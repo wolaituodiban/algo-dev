@@ -1,4 +1,5 @@
 import Solver.Frontier
+import Solver.A0.P6_02
 
 open ShortestPath
 open scoped Classical

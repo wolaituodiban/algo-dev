@@ -1,9 +1,22 @@
+import Solver.Atomic
+import Solver.Convergence
 import Solver.A0.P6_01
+import Solver.A2.P6_23
+import Mathlib.Data.List.Nodup
 
 open ShortestPath
 open scoped Classical
 
 namespace Solver.A0
+
+theorem p6_021 : claim6_021 := by
+  intro D m es
+  have a := minimum m es
+  exact ⟨a, D.vertices.property.1.filter _, fun v => mem_compact.trans (a.marked v)⟩
+
+theorem p6_022 : claim6_022 := by
+  intro D σ n v p h len
+  exact stopped_walk_le σ h len
 
 theorem p6_02 : claim6_02 := by
   intro D σ

@@ -1,6 +1,7 @@
 """Build the proposal's numbered proofs and audit the elaborated declarations."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 import re
 import shutil
@@ -20,16 +21,18 @@ MAIN = re.compile(r"(6\.([0-9]+)([1-5]))\s+(" + "|".join(OBLIGATIONS) + r")。\s
 class Proposition:
     algorithm: str
     number: str
+    obligation: str
     refuted: bool
-
-    @property
-    def stem(self):
-        return "P" + self.number.replace(".", "_")
 
     def entry(self, role):
         scope = f"{role}.{self.algorithm}"
-        suffix = self.stem[1:]
-        return f"(`{scope}.{self.stem}, `{scope}.claim{suffix}, `{scope}.p{suffix}, {str(self.refuted).lower()})"
+        suffix = self.number.replace(".", "_")
+        module = f"{scope}.{proof_stem(self.algorithm, self.obligation)}"
+        return module, f"{scope}.claim{suffix}", f"{scope}.p{suffix}", str(self.refuted).lower()
+
+
+def proof_stem(algorithm, obligation):
+    return f"P6_{algorithm[1:]}{obligation}"
 
 
 def propositions(chapter):
@@ -57,7 +60,11 @@ def propositions(chapter):
         seen.add(key)
         main = MAIN.match(line)
         if main:
-            obligation = number
+            if main[2] != algorithm[1:] or main[4] != OBLIGATIONS[int(main[3]) - 1]:
+                issues.append(f"{algorithm} {number}: wrong obligation")
+                obligation = None
+                continue
+            obligation = main[3]
             body = line[main.end():]
             if exempt := re.match(r"(N/A|不承诺)(?:。|——)", body):
                 allowed = ("最优性",) if exempt[1] == "不承诺" else ("完备性", "最优性", "资源峰值")
@@ -65,8 +72,9 @@ def propositions(chapter):
                     issues.append(f"{algorithm} {number}: invalid exemption or missing reason")
                 obligation = None
                 continue
-        elif not obligation or not number.startswith(obligation) or number == obligation:
+        elif not obligation or not number.startswith(f"6.{algorithm[1:]}{obligation}"):
             issues.append(f"{algorithm} {number}: outside its obligation")
+            continue
         if body.startswith("待证"):
             issues.append(f"{algorithm} {number}: unresolved proposition")
             continue
@@ -77,19 +85,26 @@ def propositions(chapter):
             issues.append(f"{algorithm} {number}: missing assertion or invalid status")
         if refuted and main and main[4] != "最优性":
             issues.append(f"{algorithm} {number}: required obligation refuted")
-        items.append(Proposition(algorithm, number, refuted))
+        items.append(Proposition(algorithm, number, obligation, refuted))
     return items, issues
 
 
 def proof_sources(directory, role, items):
-    expected = {f"{item.algorithm}/{item.stem}.lean" for item in items}
+    algorithms = {item.algorithm for item in items}
+    expected = {
+        f"{algorithm}/{proof_stem(algorithm, index)}.lean"
+        for algorithm in algorithms for index in range(1, len(OBLIGATIONS) + 1)
+    }
     sources = {}
     issues = []
     if not directory.is_dir():
         return {}, [f"missing proof directory {directory}"]
     for path in sorted(directory.rglob("*")):
         relative = path.relative_to(directory).as_posix()
-        if path.is_dir() and re.fullmatch(r"A[0-9]+", relative):
+        if relative in algorithms and path.is_dir():
+            continue
+        if not path.is_file():
+            issues.append(f"unexpected proof directory {path}")
             continue
         if relative in expected:
             expected.remove(relative)
@@ -102,12 +117,16 @@ def proof_sources(directory, role, items):
     return sources, issues
 
 
-def audit_source(modules, entries):
+def audit_inputs(modules, entries):
+    inventory = "".join(f"M\t{name}\n" for name in modules)
+    inventory += "".join("T\t" + "\t".join(row) + "\n" for row in entries)
+    data = inventory.encode()
+    # The input filename makes a manifest-only change invalidate Lake's audit trace.
+    filename = f"audit-{sha256(data).hexdigest()}.tsv"
     imports = "".join(f"import {name}\n" for name in modules)
     audit = Path(__file__).with_name("ProofAudit.lean").read_text(encoding="utf-8")
-    names = ",\n     ".join(f"`{name}" for name in modules)
-    checks = ",\n     ".join(entries)
-    return (imports + audit + f"\nrun_cmd do\n  ProofAudit.check\n    [{names}]\n    [{checks}]\n").encode()
+    command = f'\nrun_cmd ProofAudit.check (include_str "{filename}")\n'
+    return (imports + audit + command).encode(), filename, data
 
 
 def build_proofs(sources, entries):
@@ -115,7 +134,8 @@ def build_proofs(sources, entries):
     lake = lean.checked_lake(support)
     cache = support / ".lake" / "proof-cache"
     cache.mkdir(parents=True, exist_ok=True)
-    modules = {**sources, "ProofAudit": audit_source(sources, entries)}
+    audit, filename, data = audit_inputs(sources, entries)
+    modules = {**sources, "ProofAudit": audit}
 
     # Reuse Lake traces only for identical module inventories. Deleted imports must never survive.
     def artifacts(names):
@@ -138,6 +158,8 @@ def build_proofs(sources, entries):
                     pass
                 else:
                     seed.rename(build)
+        inventory = root / filename
+        inventory.write_bytes(data)
         for name, content in modules.items():
             target = root.joinpath(*name.split(".")).with_suffix(".lean")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +170,8 @@ def build_proofs(sources, entries):
                 support, lake, root, build, "Proofs", roots, ["+ProofAudit:olean"], timeout=max(180, 60 * len(modules)),
             )
         finally:
+            if inventory.read_bytes() != data:
+                raise lean.ExportError("Inventory changed during proof checking")
             # A failed theorem need not invalidate its successfully built prerequisites.
             if build.is_dir():
                 try:

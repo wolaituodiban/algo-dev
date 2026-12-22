@@ -1,6 +1,23 @@
-import Solver.A0.P6_053
+import Solver.A1.P6_15
 
 namespace Solver.A0
+
+theorem p6_051 : claim6_051 := by
+  intro vertices edges
+  change Solver.A1.phaseBytes edges ([] : List (Fin vertices)) .entry = _
+  rw [Solver.A1.p6_151]
+  omega
+
+theorem p6_052 : claim6_052 := by
+  intro vertices frontier
+  change vertices * 1 + (vertices * 4 + (frontier.length * 4 + 0)) = _
+  omega
+
+theorem p6_053 : claim6_053 := by
+  refine ⟨?_, Traces.gold2_trace, Traces.gold3_trace⟩
+  intro vertices edges frontier
+  rw [Solver.A1.p6_155.1 edges frontier, p6_051 vertices edges, p6_052 frontier]
+  omega
 
 theorem p6_05 : claim6_05 := by
   have formula : ∀ (vertices edges : Nat) (frontiers : List (List (Fin vertices))), frontiers ≠ [] →

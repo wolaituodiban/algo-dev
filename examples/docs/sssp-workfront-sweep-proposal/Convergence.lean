@@ -1,5 +1,4 @@
-import Solver.A0.P6_041
-import Solver.A0.P6_011
+import Solver.Frontier
 
 open ShortestPath
 open scoped Classical
@@ -8,11 +7,25 @@ namespace Solver
 
 variable {D : Given}
 
+theorem inactive_le (σ : Schedule D) (n : ℕ) {u v : D.V}
+    (h : u ∉ (sweep σ n).front) (e : D.E u v) :
+    (sweep σ n).m.d v ≤ (sweep σ n).m.d u + ↑(D.w.val u v) := by
+  induction n with
+  | zero =>
+    have ne : u ≠ D.s := by simpa [sweep, initial] using h
+    simp [sweep, initial, ne]
+  | succ n ih =>
+    have stay := le_of_not_gt (mt (front_iff σ n u).mpr h)
+    apply le_trans _ (add_le_add_left stay _)
+    by_cases active : u ∈ (sweep σ n).front
+    · exact expanded σ n active e
+    · exact (nonincreasing σ (Nat.le_succ n) v).trans (ih active)
+
 theorem edge_le (σ : Schedule D) (n : ℕ) {u v : D.V} (e : D.E u v) :
     (sweep σ (n+1)).m.d v ≤ (sweep σ n).m.d u + ↑(D.w.val u v) := by
   by_cases h : u ∈ (sweep σ n).front
   · exact expanded σ n h e
-  · exact (nonincreasing σ (Nat.le_succ n) v).trans (A0.p6_041 σ n u v h e)
+  · exact (nonincreasing σ (Nat.le_succ n) v).trans (inactive_le σ n h e)
 
 theorem walk_le (σ : Schedule D) {n : ℕ} {v : D.V} {p : List D.V} (h : Walk D v p)
     (len : p.length ≤ n+1) : (sweep σ n).m.d v ≤ ↑(L D p) := by
@@ -44,7 +57,7 @@ theorem walk_le (σ : Schedule D) {n : ℕ} {v : D.V} {p : List D.V} (h : Walk D
 
 theorem lower_bound (σ : Schedule D) (n : ℕ) (v : D.V) (hv : (sweep σ n).m.d v ≠ ⊤) :
     ∃ p, Simple D v p ∧ p.length ≤ D.vertices.val.length ∧ ↑(L D p) ≤ (sweep σ n).m.d v := by
-  obtain ⟨k,p,c⟩ := (A0.p6_011 σ n).1.chain v hv
+  obtain ⟨k,p,c⟩ := (sweepTree σ n).chain v hv
   exact ⟨p,c.path,bound c.path.1,c.lower⟩
 
 theorem exhausted (σ : Schedule D) (n : ℕ) (h : D.vertices.val.length ≤ n) :
@@ -64,10 +77,18 @@ theorem finished (σ : Schedule D) : (sweep σ (rounds σ)).front = [] := by
   · exact emp
   · exact exhausted σ _ (Nat.le_of_succ_le lim)
 
-theorem finalTree (σ : Schedule D) : Tree (finalMemory σ) := (A0.p6_011 σ (rounds σ)).1
+theorem stopped_walk_le (σ : Schedule D) {n : ℕ} {v : D.V} {p : List D.V} (h : Walk D v p)
+    (len : p.length ≤ n + 1) : (sweep σ (min n (rounds σ))).m.d v ≤ ↑(L D p) := by
+  have ub := walk_le σ h len
+  rcases le_total n (rounds σ) with le | le
+  · rwa [min_eq_left le]
+  · rw [min_eq_right le, ← stable σ le (finished σ)]
+    exact ub
+
+theorem finalTree (σ : Schedule D) : Tree (finalMemory σ) := sweepTree σ (rounds σ)
 
 theorem finalTight (σ : Schedule D) : Tight (finalMemory σ) := by
   intro u v e
-  exact A0.p6_041 σ _ u v (by simp [finished]) e
+  exact inactive_le σ _ (by simp [finished]) e
 
 end Solver

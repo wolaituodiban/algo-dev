@@ -1,5 +1,5 @@
 import Solver.Paths
-import Solver.A0.P6_021
+import Solver.A0.P6_02
 
 open ShortestPath
 open scoped Classical
