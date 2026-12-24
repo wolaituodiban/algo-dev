@@ -1,6 +1,8 @@
 import examples.solver.workfront_sweep as workfront_sweep_module
+from examples.common.graph_io import WeightedGraph
 from examples.solver.workfront_sweep import WorkfrontSweepResult, workfront_sweep
 from examples.tests.solver import EMPTY_CSR, THREE_VERTEX_CSR
+from examples.verifier.shortest_path_verifier_example import EvaluatePathResult, evaluate_path
 from .test_workfront_sweep_budget import RESOURCE
 
 
@@ -33,6 +35,9 @@ def test_t3_shortest_path(monkeypatch):
     result = workfront_sweep(THREE_VERTEX_CSR, 0, 2)
     assert result == WorkfrontSweepResult(path=[0, 1, 2])
     assert calls == 3
+    graph = WeightedGraph({0: {1, 2}, 1: {2}, 2: set()}, 0, 2)
+    verdict = evaluate_path(graph, {(0, 1): 1, (0, 2): 3, (1, 2): 1}, result.path)
+    assert verdict == EvaluatePathResult(length=2, c1_satisfied=True, c2_satisfied=True, no_candidate=False)
 
 
 def test_t6_compute_counts():

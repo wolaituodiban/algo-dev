@@ -1,4 +1,6 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from typeguard import typechecked
@@ -9,6 +11,19 @@ from .relax_frontier import _csr_shape, _frontier_reserve, relax_frontier
 
 CSRGraph = Sequence[int | float]
 UNREACHED = float("inf")  # WorkfrontSweep: 不可达标签
+
+
+_round_callback: ContextVar[Callable[[int], None] | None] = ContextVar("round_callback", default=None)
+
+
+@contextmanager
+def observe_rounds(callback: Callable[[int], None] | None) -> Iterator[None]:
+    """在当前上下文为 A0 安装轮次回调，传入 None 时暂停通知，退出时恢复。"""
+    token = _round_callback.set(callback)
+    try:
+        yield
+    finally:
+        _round_callback.reset(token)
 
 
 class CSRWithFrontiers(tuple):
@@ -54,6 +69,7 @@ def workfront_sweep(
 
     frontier = [source]
     maximum_rounds = vertices + 1
+    report = _round_callback.get()
     rounds = 0
     while frontier and rounds < maximum_rounds:
         rounds += 1
@@ -61,6 +77,8 @@ def workfront_sweep(
         distance = result.distance
         parent = result.parent
         frontier = result.frontier
+        if report is not None:
+            report(rounds)
 
     if frontier:
         raise RuntimeError("frontier propagation exceeded the |V| + 1 round limit")

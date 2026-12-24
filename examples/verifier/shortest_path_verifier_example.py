@@ -1,37 +1,12 @@
-from collections.abc import Collection, Mapping, Sequence, Set
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from typeguard import typechecked
 
+from examples.common.graph_io import EdgeWeights, WeightedGraph, require_vertex
 
-EdgeWeights = Mapping[tuple[int, int], int | float]
+
 CandidatePath = Sequence[int]
-
-
-def require_vertex(vertex: object, vertices: Collection[int]) -> None:
-    """核对 A0 的顶点域，非整数或不在给定枚举中的编号报错。"""
-    if type(vertex) is not int or vertex not in vertices:
-        raise ValueError(f"无效的顶点编号 {vertex!r}")
-
-
-@dataclass(frozen=True)
-class WeightedGraph:
-    """A0 的 G 以 adjacency 的键枚举 V，值为出邻点集合，source、target 对应 s、t。"""
-
-    adjacency: Mapping[int, Set[int]]
-    source: int
-    target: int
-
-    def __post_init__(self) -> None:
-        """核对 A0 给定图中的起终点与邻接关系，端点须属于 V。"""
-        require_vertex(self.source, self.adjacency)
-        require_vertex(self.target, self.adjacency)
-        for vertex, neighbors in self.adjacency.items():
-            require_vertex(vertex, self.adjacency)
-            if not isinstance(neighbors, Set):
-                raise ValueError("出邻点须为集合")
-            for neighbor in neighbors:
-                require_vertex(neighbor, self.adjacency)
 
 
 @dataclass(frozen=True)

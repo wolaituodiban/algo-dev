@@ -71,8 +71,8 @@ S2 产出《验证器方案》与《验证器接口文档》，S4 产出《求�
    - **频率**只写每个事件的读写次数及适用的时间约束，包括限频间隔、
      首末次输出和刷新时点。无读写填 `0 条`。
 
-接口示例只在[验证器接口](../examples/docs/shortest-path-verifier-interface.md)
-和[求解器接口](../examples/docs/shortest-path-solver-interface.md)维护，其他位置只引用。
+接口示例只在[验证器接口](../examples/docs/verifier-interface.md)
+和[求解器接口](../examples/docs/solver-interface.md)维护，其他位置只引用。
 
 ## 2. 写第 1 章：问题引用（契约）
 
@@ -371,8 +371,8 @@ FAIL，问题式(n) ↔ 检查项一一对应；判官不做取舍时最优性�
 - 每条命题的失效路径（含前置条件不满足）必须硬报错，不得静默返回、
   软回退、放宽容差或用替代输出放松契约。
 
-格式示例见[验证器第 6 章](../examples/docs/shortest-path-verifier-proposal.md#6-正确性)
-及[求解器第 6 章](../examples/docs/sssp-workfront-sweep-proposal.md#6-正确性)。
+格式示例见[验证器第 6 章](../examples/docs/verifier-proposal.md#6-正确性)
+及[求解器第 6 章](../examples/docs/solver-proposal.md#6-正确性)。
 
 ### 6.4 终止性、复杂度与资源峰值
 

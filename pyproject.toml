@@ -4,11 +4,13 @@ version = "0.1.0"
 description = "五阶段算法开发流水线"
 requires-python = ">=3.13"
 dependencies = [
+    "libclang>=18,<19",
     "typeguard>=4,<5",
 ]
 
 [dependency-groups]
 dev = [
+    "cmake>=3.25,<4",
     "pytest>=9,<10",
 ]
 

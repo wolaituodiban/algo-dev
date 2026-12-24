@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.25)
+project(ResourceTouchstoneTests LANGUAGES CXX)
+
+include(CTest)
+set(resource_source "${CMAKE_CURRENT_SOURCE_DIR}/../../resource_touchstone")
+add_subdirectory("${resource_source}" resource_touchstone)
+if(BUILD_TESTING)
+    add_executable(trace_tests cpp/trace_tests.cpp)
+    target_include_directories(trace_tests PRIVATE "${resource_source}/src")
+    target_compile_features(trace_tests PRIVATE cxx_std_17)
+    add_test(NAME test_direct_cuda_tracks_live_pointers_not_sum_of_requests COMMAND trace_tests)
+endif()

@@ -1,0 +1,26 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "release",
+      "binaryDir": "${sourceDir}/../tmp/cpp",
+      "environment": { "CMAKE_BUILD_TYPE": "Release" },
+      "cacheVariables": { "BUILD_TESTING": true }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release",
+      "execution": { "noTestsAction": "error" }
+    }
+  ]
+}

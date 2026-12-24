@@ -1,15 +1,18 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import subprocess
 
 from typeguard import typechecked
 
-from scripts.dotnet_env import run_dotnet
-
 
 ParentPointers = Sequence[int | None] | Mapping[int, int | None]
+
+_ROOT = Path(__file__).resolve().parents[2]
+_ASSEMBLY = _ROOT / "tmp/dotnet/bin/ReconstructPath/release/ReconstructPath.dll"
+_LOCAL_DOTNET = _ROOT / ".dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")
 
 
 @dataclass(frozen=True)
@@ -31,9 +34,12 @@ def reconstruct_path_impl(
     vertices = list(parent) if isinstance(parent, Mapping) else range(len(parent))
     index = {v: i for i, v in enumerate(vertices)}
     pointers = [None if parent[v] is None else index[parent[v]] for v in vertices]
-    project = Path(__file__).with_name("ReconstructPath.csproj")
-    output = run_dotnet(
-        "run", "--project", project, "--", str(index[target]),
-        input=json.dumps(pointers), text=True, stdout=subprocess.PIPE, check=True,
+    target_index = index[target]
+    if not _ASSEMBLY.is_file():
+        raise FileNotFoundError(f"Missing C# Release assembly: {_ASSEMBLY}. Build ReconstructPath before running.")
+    host = _LOCAL_DOTNET if _LOCAL_DOTNET.is_file() else "dotnet"
+    output = subprocess.run(
+        [host, _ASSEMBLY, str(target_index)],
+        input=json.dumps(pointers), text=True, capture_output=True, check=True,
     ).stdout
-    return ReconstructPathResult(path=[vertices[i] for i in json.loads(output.splitlines()[-1])])
+    return ReconstructPathResult(path=[vertices[i] for i in json.loads(output)])

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <UseAppHost>false</UseAppHost>
+    <NativeOutput Condition="'$(NativeOutput)' == ''">../../../tmp/resource-dist/native</NativeOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../resource_touchstone/csharp/ResourceTouchstone.csproj" />
+    <None Include="$(NativeOutput)/resource_touchstone.*"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NativeOutput)/resource_probe" Condition="Exists('$(NativeOutput)/resource_probe')"
+          Link="resource_probe" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

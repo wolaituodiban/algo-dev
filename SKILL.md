@@ -34,11 +34,11 @@ description: >-
 
 | 阶段 | 阶段规范 | 补充必读材料 |
 |---|---|---|
-| S1 问题形式化 | [写作流程](references/stage1-formalization.md)，第 4 步验收与回退 | [问题契约](examples/docs/shortest-path-formalization.md) |
-| S2 验证器方案 | [方案规范](references/stage-proposal.md)，§1–8，§1、§6 为硬门，§9 回退，§10 自检 | [验证器方案](examples/docs/shortest-path-verifier-proposal.md) |
+| S1 问题形式化 | [写作流程](references/stage1-formalization.md)，第 4 步验收与回退 | [问题契约](examples/docs/problem-formalization.md) |
+| S2 验证器方案 | [方案规范](references/stage-proposal.md)，§1–8，§1、§6 为硬门，§9 回退，§10 自检 | [验证器方案](examples/docs/verifier-proposal.md) |
 | S3 验证器实现 | [实现规范](references/stage-implementation.md)，§8 验收，§9 回退 | [方案规范](references/stage-proposal.md) |
-| S4 求解器方案 | [方案规范](references/stage-proposal.md)，§1–8，§1、§6 为硬门，§9 回退，§10 自检 | [求解器方案](examples/docs/sssp-workfront-sweep-proposal.md) |
-| S5 求解器实现 | [实现规范](references/stage-implementation.md)，§8 验收，§9 回退 | [方案规范](references/stage-proposal.md)、[实现映射](examples/docs/sssp-workfront-sweep-implementation-map.md) |
+| S4 求解器方案 | [方案规范](references/stage-proposal.md)，§1–8，§1、§6 为硬门，§9 回退，§10 自检 | [求解器方案](examples/docs/solver-proposal.md) |
+| S5 求解器实现 | [实现规范](references/stage-implementation.md)，§8 验收，§9 回退 | [方案规范](references/stage-proposal.md)、[混合语言实现映射](examples/docs/solver-implementation-map.md) |
 
 **盲探与冷读**仅在用户明确指定时启动。盲探限写作阶段，冷读可用于写作
 和实现。两者不取代各阶段规定的独立执笔、编码或验收。
@@ -77,9 +77,10 @@ description: >-
   呈报归因和候选修法。禁止一边补上游一边继续下游。
 - **回退原则**　回到需修正的最早阶段。实证推翻方案时，呈报证据和修订依据，
   回写方案。按阶段规范修复、过门并逐级复核下游已有产出物的锚点后再继续。
-- **单元测试入口**　只用 `python -m pytest <测试路径>`，禁止附加 CLI 开关。
-  顶层 pytest 不得接收 AI、shell 或调用方注入的可改变测试行为的环境变量。
-  测试行为由代码、项目配置和输入决定，设备等条件由代码或项目配置自动判定。
+- **构建与测试**　按[实现规范 §7](references/stage-implementation.md#7-分语言规则)选择各语言的构建和测试入口。
+  运行测试时禁止追加命令行开关。
+  测试行为由代码、项目配置和输入决定。顶层测试进程不得接收外部注入的、会改变测试行为的环境变量。
+  设备等条件由代码或项目配置自动判定。
   CUDA 隔离子进程的环境约束见[实现规范 §8](references/stage-implementation.md#8-验收件)。
 
 ### 内容与格式

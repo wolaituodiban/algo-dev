@@ -1,7 +1,8 @@
 import pytest
 from typeguard import TypeCheckError
 
-from examples.verifier.shortest_path_verifier_example import EvaluatePathResult, WeightedGraph, evaluate_path
+from examples.common.graph_io import WeightedGraph
+from examples.verifier.shortest_path_verifier_example import EvaluatePathResult, evaluate_path
 
 
 def line_graph():
@@ -60,17 +61,6 @@ def test_rejects_invalid_vertex(path):
         evaluate_path(graph, weights, path)
 
 
-@pytest.mark.parametrize(("adjacency", "source", "target"), [
-    ({0: {1}}, 0, 0),
-    ({False: set()}, 0, 0),
-    ({0: set()}, False, 0),
-    ({0: set()}, 0, 1),
-])
-def test_rejects_invalid_graph(adjacency, source, target):
-    with pytest.raises(ValueError):
-        WeightedGraph(adjacency, source, target)
-
-
 def test_evaluate_path_argument_typeguard():
     graph, weights = line_graph()
     with pytest.raises(TypeCheckError):
@@ -82,11 +72,15 @@ def test_evaluate_path_argument_typeguard():
 
 
 def test_evaluate_path_result_typeguard(monkeypatch):
+    from examples.verifier import shortest_path_verifier_example as verifier
+
+    class InvalidResult(EvaluatePathResult):
+        def __new__(cls, *args, **kwargs):
+            return object()
+
     graph, weights = line_graph()
-    monkeypatch.setattr(
-        EvaluatePathResult,
-        "__new__",
-        staticmethod(lambda cls, *args, **kwargs: object()),
-    )
-    with pytest.raises(TypeCheckError):
-        evaluate_path(graph, weights, ())
+    with monkeypatch.context() as patch:
+        patch.setattr(verifier, "EvaluatePathResult", InvalidResult)
+        with pytest.raises(TypeCheckError):
+            evaluate_path(graph, weights, ())
+    assert type(evaluate_path(graph, weights, ())) is EvaluatePathResult
