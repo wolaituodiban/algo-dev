@@ -8,16 +8,16 @@
 
 ## 2. 核心思想
 
-P0 将起点到各顶点的路径选择保存在父指针中。P1 只用其中通向终点的那条链。
+P0 按暂定距离从小到大选取顶点。P1 用所选顶点的出边更新距离和父指针。P2 从终点沿父指针重建路径。
 
 在 GPU 上逐点定标会限制并行度，成批处理又可能重复扫描，且多条边可同时改写同一顶点。
 
 A0 用前沿划分批次。A1 把同一顶点的竞争限制在一对距离与父指针上。
-A2 复用 P1 的回溯规则，使路径构造独立于并行传播的顺序。
+A2 按 P2 回溯收敛后的父指针，避免在并行传播时复制路径。
 
 ## 3. 朴素总体流程
 
-按最小暂定距离依次定标，求得最短距离及父指针。
+依次调度出边松弛，待定标集耗尽后仅对可达终点调用回溯。
 
 **输入变量表**
 
@@ -32,7 +32,7 @@ A2 复用 P1 的回溯规则，使路径构造独立于并行传播的顺序。
 
 |变量|符号|语义|
 |---|---|---|
-|路径|P|问题式(13)最优s→t路径|
+|路径|P|问题式(13)的最优 s→t 路径，无路径时返回“不可达”|
 
 **中间变量表**
 
@@ -42,10 +42,22 @@ A2 复用 P1 的回溯规则，使路径构造独立于并行传播的顺序。
 |父指针|parent|最短路树父节点数组，NIL表示无|
 |待定标集|Q|尚未定标的顶点集合|
 |当前顶点|u|本轮选出的顶点|
-|邻点|v|顶点遍历游标|
+|顶点|v|初始化与选取最小值时的游标|
+
+**P0〈Dijkstra〉流程图**
+
+```mermaid
+flowchart TD
+    Init["P0-L1–4：初始化"] --> More{"P0-L5：还有待定标顶点？"}
+    More -->|是| Select["P0-L6–7：选取并移除顶点"]
+    Select --> Relax["P0-L8：调用 P1"] --> More
+    More -->|否| Unreachable{"P0-L9：终点距离为正无穷？"}
+    Unreachable -->|是| Fail(["P0-L10：返回不可达"])
+    Unreachable -->|否| Path(["P0-L11：调用 P2 并返回路径"])
+```
 
 ```text
-Algorithm P0: Dijkstra(G, s, t)
+Algorithm P0: Dijkstra(G, w, s, t)
 
 1  d[s] ← 0
 2  parent[s] ← NIL
@@ -54,17 +66,65 @@ Algorithm P0: Dijkstra(G, s, t)
 5  while Q ≠ ∅ do
 6      u ← argmin_{v ∈ Q} d[v]
 7      Q ← Q ∖ {u}
-8      for each v ∈ {v : (u,v) ∈ E} do
-9          if d[u] + w(u,v) < d[v] then
-10             d[v] ← d[u] + w(u,v)
-11             parent[v] ← u
-12 if d[t] = +∞ then return "不可达"
-13 return ReconstructPath(parent, t)
+8      d,parent ← RelaxOutgoingEdges(G,w,u,d,parent)
+9  if d[t] = +∞ then
+10     return "不可达"
+11 return ReconstructPath(parent, t)
 ```
 
 ## 4. 朴素分步展开
 
-### 4.1 路径回溯 ReconstructPath（被 P0-L13 调用）
+### 4.1 出边松弛 RelaxOutgoingEdges（被 P0-L8 调用）
+
+逐条检查当前顶点的出边，严格降距时同步更新父指针以保留路径。
+
+**输入变量表**
+
+|变量|符号|语义|
+|---|---|---|
+|图|G|见 §3 输入变量表|
+|权重|w|见 §3 输入变量表|
+|当前顶点|u|见 §3 中间变量表|
+|距离|d|见 §3 中间变量表|
+|父指针|parent|见 §3 中间变量表|
+
+**输出变量表**
+
+|变量|符号|语义|
+|---|---|---|
+|距离|d|本轮松弛后的距离|
+|父指针|parent|与更新后距离对应的父指针|
+
+**中间变量表**
+
+|变量|符号|语义|
+|---|---|---|
+|邻点|v|当前出边的终点|
+|候选距离|g|经当前出边到达邻点的距离|
+
+**P1〈出边松弛〉流程图**
+
+```mermaid
+flowchart TD
+    More{"P1-L1：还有出边？"} -->|是| Dist["P1-L2：计算候选距离"]
+    Dist --> Better{"P1-L3：严格降距？"}
+    Better -->|是| Update["P1-L4–5：更新距离和父指针"] --> More
+    Better -->|否| More
+    More -->|否| Done(["P1-L6：返回两数组"])
+```
+
+```text
+Algorithm P1: RelaxOutgoingEdges(G,w,u,d,parent)   Called by: P0-L8
+
+1  for each v ∈ {v ∈ V : (u,v) ∈ E} do
+2      g ← d[u] + w(u,v)
+3      if g < d[v] then
+4          d[v] ← g
+5          parent[v] ← u
+6  return d,parent
+```
+
+### 4.2 路径回溯 ReconstructPath（被 P0-L11 调用）
 
 沿父指针回溯，以重建最短路径。
 
@@ -88,7 +148,7 @@ Algorithm P0: Dijkstra(G, s, t)
 |游标|u|当前回溯顶点|
 
 ```text
-Algorithm P1: ReconstructPath(parent, t)   Called by: P0-L13
+Algorithm P2: ReconstructPath(parent, t)   Called by: P0-L11
 
 1  P ← [t]
 2  u ← t
@@ -110,7 +170,7 @@ Algorithm A0: WorkfrontSweep
 
 ### 5.0 工程主流程 WorkfrontSweep（A0）
 
-只传播改进的前沿，减少重复扫描。
+按前沿调度松弛，传播结束且终点可达时调用路径回溯。
 
 **输入变量表**
 
@@ -139,6 +199,19 @@ Algorithm A0: WorkfrontSweep
 |轮号|r|||当前展开轮数|
 |轮界|R_max|||最大允许轮数|
 |顶点|v|||初始化游标|
+
+**A0〈WorkfrontSweep〉流程图**
+
+```mermaid
+flowchart TD
+    Init["A0-L1–6：初始化"] --> More{"A0-L7：前沿非空且未达轮界？"}
+    More -->|是| Round["A0-L8–9：递增轮号并调用 A1"] --> More
+    More -->|否| Limit{"A0-L10：前沿仍非空？"}
+    Limit -->|是| Error(["A0-L10：报错"])
+    Limit -->|否| Unreachable{"A0-L11：终点距离为正无穷？"}
+    Unreachable -->|是| Fail(["A0-L11：返回不可达"])
+    Unreachable -->|否| Path(["A0-L12–13：调用 A2 并返回路径"])
+```
 
 ```text
 Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
@@ -192,8 +265,8 @@ Algorithm A0: WorkfrontSweep(G, s, t)       Called by: 宿主入口
 
 |变量|符号|CPU对象属性|GPU张量形状|语义|
 |---|---|---|---|---|
-|距离|d||$(\lvert V\rvert,)$|松弛后的距离，同距保持|
-|父指针|parent||$(\lvert V\rvert,)$|距离严格减小时对应的父指针，同距保持|
+|距离|d||$(\lvert V\rvert,)$|写回松弛后的距离，同距保持|
+|父指针|parent||$(\lvert V\rvert,)$|严格降距时写回对应的父指针，同距保持|
 |下轮前沿|nextF||$(\lvert V\rvert,)$|有效前缀按顶点编号升序存放严格降距的不同顶点，供A0-L9消费|
 
 **中间变量表**
@@ -254,7 +327,7 @@ Algorithm A1: RelaxFrontier(G, d, parent, F)   Called by: A0-L9
 
 |变量|符号|CPU对象属性|GPU张量形状|语义|
 |---|---|---|---|---|
-|游标|u|||见§4.1中间变量表|
+|游标|u|||见§4.2中间变量表|
 
 ```text
 Algorithm A2: ReconstructPathImpl(parent, t)   Called by: A0-L12

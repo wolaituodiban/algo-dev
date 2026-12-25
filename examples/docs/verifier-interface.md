@@ -74,4 +74,5 @@ python -m examples.verifier.cli --graph graph.json --candidate path.json --outpu
 |CLI|参数或输入文件不符合第 1、2 章（退出码 2）|stderr|`验证输入错误 <原因>`，一行|`<原因>` 为单行 JSON 字符串。|每次失败 1 条|
 |CLI|验证失败或结果文件写入失败（退出码 1）|stderr|`验证运行失败 <原因>`，一行|`<原因>` 为单行 JSON 字符串。|每次失败 1 条|
 |A0 EvaluatePath|全部调用|—|无|—|0 条|
-|A1 HasDuplicatePrefix|全部调用|—|无|—|0 条|
+|A1 ScanPath|全部调用|—|无|—|0 条|
+|A2 HasDuplicatePrefix|全部调用|—|无|—|0 条|

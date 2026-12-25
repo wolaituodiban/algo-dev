@@ -4,13 +4,13 @@ namespace Verifier
 
 open ShortestPath
 
-namespace A1
+namespace A2
 
 structure ScanResult where
   found : Bool
   comparisons : Nat
 
--- A1-L1–6: consume the strict prefix in order and return at the first match.
+-- A2-L1–6: consume the strict prefix in order and return at the first match.
 def scan {α : Type} [DecidableEq α] (target : α) : Nat → List α → ScanResult
   | 0, _ => ⟨false, 0⟩
   | _ + 1, [] => ⟨false, 0⟩
@@ -23,15 +23,9 @@ def scan {α : Type} [DecidableEq α] (target : α) : Nat → List α → ScanRe
 def hasDuplicatePrefix {α : Type} [DecidableEq α] (path : List α) (i : Fin path.length) : ScanResult :=
   scan path[i.val] i.val path
 
-end A1
+end A2
 
-namespace A0
-
-structure Result where
-  length : Rat
-  simple : Bool
-  connected : Bool
-  empty : Bool
+namespace A1
 
 structure Counts where
   edgeIterations : Nat
@@ -44,11 +38,11 @@ structure State where
   repeated : Bool
   counts : Counts
 
--- A0-L8–9: the disjunction can skip the query after a repeat is found.
+-- A1-L7–8: the disjunction can skip the query after a repeat is found.
 def checkRepeat {α : Type} [DecidableEq α] (path : List α) (i : Fin path.length) (state : State) : State :=
   if state.repeated then state
   else
-    let query := A1.hasDuplicatePrefix path i
+    let query := A2.hasDuplicatePrefix path i
     let counts := state.counts
     { state with
       repeated := query.found
@@ -62,7 +56,7 @@ def scanEdge (D : Given) [∀ u v, Decidable (D.E u v)] (u v : D.V) (state : Sta
     connected := state.connected && decide (D.E u v)
     counts := { state.counts with edgeIterations := state.counts.edgeIterations + 1 } }
 
--- A0-L4–8: the state after n iterations, visiting edge indices 0 through n−1.
+-- A1-L1–7: the state after n iterations, visiting edge indices 0 through n−1.
 def scanEdges (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (path : List D.V) (ends : Bool) :
     (n : Nat) → n < path.length → State
   | 0, _ => ⟨0, ends, false, ⟨0, 0, 0⟩⟩
@@ -79,13 +73,28 @@ def lastIndex {α : Type} (path : List α) (h : path ≠ []) : Fin path.length :
     have := List.length_pos_iff.mpr h
     omega⟩
 
--- Counts record the loop body, A1 invocations and comparisons in the same execution.
-def run (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D) : Result × Counts :=
+-- A1-L8–9: include the last vertex even for a singleton.
+def scanPath (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D)
+    (h : X.P ≠ []) : State :=
+  let i := lastIndex X.P h
+  let state := scanEdges D X.P (endpoints D X.P) i.val i.isLt
+  checkRepeat X.P i state
+
+end A1
+
+namespace A0
+
+structure Result where
+  length : Rat
+  simple : Bool
+  connected : Bool
+  empty : Bool
+
+-- A0-L1–6: report the counts of the same scan that produced the verdicts.
+def run (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D) : Result × A1.Counts :=
   if h : X.P = [] then (⟨0, true, false, true⟩, ⟨0, 0, 0⟩)
   else
-    let i := lastIndex X.P h
-    let state := scanEdges D X.P (endpoints D X.P) i.val i.isLt
-    let final := checkRepeat X.P i state
+    let final := A1.scanPath D X h
     (⟨final.length, !final.repeated, final.connected, false⟩, final.counts)
 
 def evaluatePath (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D) : Result :=

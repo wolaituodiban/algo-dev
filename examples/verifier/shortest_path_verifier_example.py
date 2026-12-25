@@ -15,6 +15,13 @@ class HasDuplicatePrefixResult:
 
 
 @dataclass(frozen=True)
+class ScanPathResult:
+    length: int | float
+    c2_satisfied: bool
+    duplicate: bool
+
+
+@dataclass(frozen=True)
 class EvaluatePathResult:
     length: int | float
     c1_satisfied: bool
@@ -27,7 +34,7 @@ def has_duplicate_prefix(
     path: CandidatePath,
     index: int,
 ) -> HasDuplicatePrefixResult:
-    """A1 HasDuplicatePrefix。按顺序扫描整数顶点序列中 index 之前的位置，返回是否出现当前顶点。"""
+    """A2 HasDuplicatePrefix。index 为整数顶点序列 path 的有效下标，按序查询严格前缀，首次匹配即返回真。"""
     vertex = path[index]
     for previous in range(index):
         if path[previous] == vertex:
@@ -36,24 +43,17 @@ def has_duplicate_prefix(
 
 
 @typechecked
-def evaluate_path(
+def scan_path(
     graph: WeightedGraph,
     weights: EdgeWeights,
     path: CandidatePath,
-) -> EvaluatePathResult:
-    """A0 EvaluatePath。按相邻顶点对累加长度，分别返回 C1、C2 判定及无候选标记。
+) -> ScanPathResult:
+    """A1 ScanPath。扫描 graph 中的非空整数顶点序列 path，返回长度、C2 判定及重复标记。
 
-    path 为 graph 中的整数顶点序列。weights 给出所有有序对的米值，实边权非负。
+    weights 给出所有有序顶点对的米值，实边权非负。
     """
-    no_candidate = not path
-    if no_candidate:
-        return EvaluatePathResult(
-            length=0,
-            c1_satisfied=True,
-            c2_satisfied=False,
-            no_candidate=no_candidate,
-        )
-
+    if not path:
+        raise ValueError("扫描路径不能为空")
     require_vertex(path[0], graph.adjacency)
     length = 0
     c2_satisfied = path[0] == graph.source and path[-1] == graph.target
@@ -66,9 +66,32 @@ def evaluate_path(
         c2_satisfied = c2_satisfied and end in graph.adjacency[start]
         duplicate = duplicate or has_duplicate_prefix(path, index).duplicate
     duplicate = duplicate or has_duplicate_prefix(path, last_index).duplicate
+    return ScanPathResult(length=length, c2_satisfied=c2_satisfied, duplicate=duplicate)
+
+
+@typechecked
+def evaluate_path(
+    graph: WeightedGraph,
+    weights: EdgeWeights,
+    path: CandidatePath,
+) -> EvaluatePathResult:
+    """A0 EvaluatePath。空序列标记为无候选，否则由扫描结果生成长度和 C1、C2 判定。
+
+    graph、weights、path 见 A1 ScanPath，允许空路径。
+    """
+    no_candidate = not path
+    if no_candidate:
+        return EvaluatePathResult(
+            length=0,
+            c1_satisfied=True,
+            c2_satisfied=False,
+            no_candidate=no_candidate,
+        )
+
+    scan = scan_path(graph, weights, path)
     return EvaluatePathResult(
-        length=length,
-        c1_satisfied=not duplicate,
-        c2_satisfied=c2_satisfied,
+        length=scan.length,
+        c1_satisfied=not scan.duplicate,
+        c2_satisfied=scan.c2_satisfied,
         no_candidate=no_candidate,
     )

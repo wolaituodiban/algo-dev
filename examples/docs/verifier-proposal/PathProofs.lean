@@ -1,6 +1,6 @@
 import Verifier.Claims
 
-namespace Verifier.A0
+namespace Verifier.A1
 
 open ShortestPath
 
@@ -87,4 +87,4 @@ theorem scanEdges_connected (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D
     simp only [scanEdges, scanEdge, checkRepeat_connected, Bool.and_eq_true, decide_eq_true_eq]
     rw [ih (by omega), adjacent_take_step D path n h, and_assoc]
 
-end Verifier.A0
+end Verifier.A1

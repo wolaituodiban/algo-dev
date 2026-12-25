@@ -1,6 +1,6 @@
 import Verifier.Claims
 
-namespace Verifier.A1
+namespace Verifier.A2
 
 theorem scan_exits {α : Type} [DecidableEq α] (target : α) :
     ∀ (limit : Nat) (path : List α), limit ≤ path.length → Exits path target limit (scan target limit path)
@@ -23,4 +23,4 @@ theorem scan_exits {α : Type} [DecidableEq α] (target : α) :
         | zero => simpa using hit
         | succ j => simpa using misses j (Nat.lt_of_succ_lt_succ hj)
 
-end Verifier.A1
+end Verifier.A2

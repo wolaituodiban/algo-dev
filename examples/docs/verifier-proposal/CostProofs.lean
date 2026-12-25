@@ -1,6 +1,6 @@
-import Verifier.A1.P6_13
+import Verifier.A2.P6_23
 
-namespace Verifier.A0
+namespace Verifier.A1
 
 open ShortestPath
 
@@ -25,7 +25,7 @@ private theorem checkRepeat_counts {α : Type} [DecidableEq α]
     counts.comparisons ≤ state.counts.comparisons + i.val := by
   by_cases marked : state.repeated = true
   · simp [checkRepeat, marked, Nat.le_add_right]
-  · simp [checkRepeat, marked, A1.p6_13 α path i]
+  · simp [checkRepeat, marked, A2.p6_23 α path i]
 
 private theorem scanEdges_counts (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)]
     (path : List D.V) (ends : Bool) (n : Nat) (h : n < path.length) :
@@ -55,4 +55,4 @@ theorem scan_with_last_counts (D : Given) [DecidableEq D.V] [∀ u v, Decidable 
   exact ⟨lastIterations.trans iterations, lastCalls.trans (Nat.add_le_add_right calls 1),
     lastComparisons.trans (comparisonBound_closed i.val ▸ Nat.add_le_add_right comparisons i.val)⟩
 
-end Verifier.A0
+end Verifier.A1

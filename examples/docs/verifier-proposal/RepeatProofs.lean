@@ -1,19 +1,19 @@
 import Mathlib.Data.List.Nodup
 import Mathlib.Data.Nat.Find
-import Verifier.A1.P6_11
+import Verifier.A2.P6_21
 
-namespace Verifier.A0
+namespace Verifier.A1
 
 open ShortestPath
 
 theorem checkRepeat_iff {α : Type} [DecidableEq α] (path : List α) (i : Fin path.length) (state : State) :
-    (checkRepeat path i state).repeated = true ↔ state.repeated = true ∨ A1.DuplicateAt path i := by
+    (checkRepeat path i state).repeated = true ↔ state.repeated = true ∨ A2.DuplicateAt path i := by
   by_cases marked : state.repeated = true
   · simp [checkRepeat, marked]
-  · simpa [checkRepeat, marked] using A1.p6_11 α path i
+  · simpa [checkRepeat, marked] using A2.p6_21 α path i
 
 theorem duplicateBefore_succ {α : Type} (path : List α) (i : Fin path.length) :
-    DuplicateBefore path (i.val + 1) ↔ DuplicateBefore path i.val ∨ A1.DuplicateAt path i := by
+    DuplicateBefore path (i.val + 1) ↔ DuplicateBefore path i.val ∨ A2.DuplicateAt path i := by
   constructor
   · rintro ⟨j, hj, duplicate⟩
     by_cases lt : j.val < i.val
@@ -52,10 +52,10 @@ theorem nodup_iff_no_duplicate {α : Type} (path : List α) :
     · exact (noDuplicate ⟨i, i.isLt, j, greater, equal.symm⟩).elim
 
 theorem exists_first_duplicate {α : Type} (path : List α) (duplicates : DuplicateBefore path path.length) :
-    ∃ i : Fin path.length, A1.DuplicateAt path i ∧
-      ∀ j : Fin path.length, j.val < i.val → ¬ A1.DuplicateAt path j := by
+    ∃ i : Fin path.length, A2.DuplicateAt path i ∧
+      ∀ j : Fin path.length, j.val < i.val → ¬ A2.DuplicateAt path j := by
   classical
-  have existsIndex : ∃ n : Nat, ∃ i : Fin path.length, i.val = n ∧ A1.DuplicateAt path i := by
+  have existsIndex : ∃ n : Nat, ∃ i : Fin path.length, i.val = n ∧ A2.DuplicateAt path i := by
     obtain ⟨i, _, duplicate⟩ := duplicates
     exact ⟨i.val, i, rfl, duplicate⟩
   obtain ⟨i, index, duplicate⟩ := Nat.find_spec existsIndex
@@ -64,4 +64,4 @@ theorem exists_first_duplicate {α : Type} (path : List α) (duplicates : Duplic
   rw [index] at less
   exact Nat.find_min existsIndex less ⟨j, rfl, earlier⟩
 
-end Verifier.A0
+end Verifier.A1
