@@ -12,8 +12,6 @@ def validate(code, stdout, stderr="", *, percent=95, timeout=False, rule="CUDAé”
     record = helper._Process(code, timeout, stdout.encode(), stderr.encode())
     u64 = ctypes.c_uint64
     overhead = u64()
-    lib.rt_validate_native.argtypes = [ctypes.POINTER(helper._Process), ctypes.c_int, u64, u64,
-                                       ctypes.c_char_p, ctypes.POINTER(u64)]
     helper._check(lib.rt_validate_native(record, percent, expected, 112, rule.encode(), overhead))
     return overhead.value
 

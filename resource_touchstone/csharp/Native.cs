@@ -46,6 +46,10 @@ internal static partial class Native
     internal static extern int rt_report_oom([MarshalAs(UnmanagedType.LPUTF8Str)] string api, int code);
 
     [DllImport(Library, CallingConvention = Cdecl)]
+    internal static extern int rt_report_admission([MarshalAs(UnmanagedType.LPUTF8Str)] string stage,
+                                                    ulong requested, ulong available);
+
+    [DllImport(Library, CallingConvention = Cdecl)]
     private static extern nint rt_trace_error();
 
     [DllImport(Library, CallingConvention = Cdecl)]

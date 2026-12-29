@@ -30,7 +30,14 @@ public sealed class CudaTrace : IDisposable
         return Native.rt_report_measurement(peak, live, freeBytes);
     }
 
-    public static int ReportOom(string api, int code) => Native.rt_report_oom(api, code);
+    public static int ReportOom(string api, int code) =>
+        Native.rt_report_oom(CheckedName(api), code);
+
+    public static int ReportAdmission(string stage, ulong requested, ulong available) =>
+        Native.rt_report_admission(CheckedName(stage), requested, available);
+
+    private static string CheckedName(string name) =>
+        name.Contains('\0') ? throw new ArgumentException("NUL in error evidence", nameof(name)) : name;
 
     public void Dispose()
     {

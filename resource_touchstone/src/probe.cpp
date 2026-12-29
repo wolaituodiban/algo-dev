@@ -49,30 +49,33 @@ public:
         std::putchar('\n');
     }
 
-    int allocate() const {
-        void *context = nullptr, *pool = nullptr, *stream = nullptr;
+    int allocate(bool pooled) const {
+        void *context = nullptr, *stream = nullptr;
         call("cuDevicePrimaryCtxRetain", &context, device);
         call("cuCtxSetCurrent", context);
-        call("cuDeviceGetDefaultMemPool", &pool, device);
-        constexpr int reserved_high = 6;  // CU_MEMPOOL_ATTR_RESERVED_MEM_HIGH
-        std::uint64_t peak = 0;
-        call("cuMemPoolSetAttribute", pool, reserved_high, &peak);
         unsigned long long pointer = 0;
-        const int code = invoke("cuMemAllocAsync", &pointer, rt::probe_bytes, stream);
-        // 只有本次分配的 CUDA_ERROR_OUT_OF_MEMORY 才能证明下限生效。
+        const auto api = pooled ? "cuMemAllocAsync" : "cuMemAlloc_v2";
+        const int code = pooled ? invoke(api, &pointer, rt::probe_bytes, stream)
+                                : invoke(api, &pointer, rt::probe_bytes);
+        // 只接受这次申请本身返回的 CUDA_ERROR_OUT_OF_MEMORY。
         if (code != 2) {
-            check("cuMemAllocAsync", code);
-            call("cuMemFreeAsync", pointer, stream);
+            check(api, code);
+            if (!pointer) throw std::runtime_error("null CUDA allocation");
+            if (pooled) {
+                void* pool = nullptr;
+                std::uint64_t peak = 0;
+                call("cuDeviceGetDefaultMemPool", &pool, device);
+                call("cuMemPoolGetAttribute", pool, 6, &peak);  // CU_MEMPOOL_ATTR_RESERVED_MEM_HIGH
+                if (peak != rt::probe_bytes) throw std::runtime_error("unexpected CUDA pool reservation");
+                call("cuMemFreeAsync", pointer, stream);
+            } else {
+                call("cuMemFree_v2", pointer);
+            }
             call("cuCtxSynchronize");
-            call("cuMemPoolGetAttribute", pool, reserved_high, &peak);
         }
         call("cuDevicePrimaryCtxRelease_v2", device);
-        if (code == 2) {
-            std::puts("cuMemAllocAsync 2");
-            return 3;
-        }
-        std::printf("%llu\n", static_cast<unsigned long long>(peak));
-        return 0;
+        std::printf("%s %zu %d\n", api, rt::probe_bytes, code);
+        return code == 2 ? 3 : 0;
     }
 };
 }  // namespace
@@ -80,8 +83,8 @@ public:
 int main(int argc, char** argv) {
     try {
         std::string_view option = argc == 2 ? argv[1] : "";
-        if (option == "--allocate") return Driver().allocate();
-        if (option != "--discover") throw std::invalid_argument("expected --discover or --allocate");
+        if (option == "--direct" || option == "--async") return Driver().allocate(option == "--async");
+        if (option != "--discover") throw std::invalid_argument("expected --discover, --direct or --async");
         Driver().discover();
         return 0;
     } catch (const rt::Unavailable& error) {

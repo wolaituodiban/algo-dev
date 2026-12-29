@@ -29,7 +29,7 @@ public:
     MpsSession(const MpsSession&) = delete;
     MpsSession& operator=(const MpsSession&) = delete;
     std::string uuid() const;
-    ProcessResult run(const std::vector<std::string>& argv, unsigned cap_mib, int timeout_ms);
+    ProcessResult run(const std::vector<std::string>& argv, unsigned cap_mib, int timeout_ms, bool preload = false);
 
 private:
     struct State;

@@ -200,20 +200,28 @@ MpsSession::MpsSession() : state_(std::make_unique<State>()) {
         if (Clock::now() >= deadline) throw std::runtime_error("MPS control unavailable: " + details(result));
         std::this_thread::sleep_for(100ms);
     }
-    auto high = run({probe, "--allocate"}, 512, 45000);
-    auto low = run({probe, "--allocate"}, 256, 45000);
-    if (high.exit_code != 0 || low.exit_code != 3 || high.timed_out || low.timed_out ||
-        !high.err.empty() || !low.err.empty() || high.out != std::to_string(probe_bytes) + "\n" ||
-        low.out != "cuMemAllocAsync 2\n") {
-        throw std::runtime_error("MPS probe failed, 512 MiB: " + details(high) + ", 256 MiB: " + details(low));
+    for (bool pooled : {false, true}) {
+        const Strings args{probe, pooled ? "--async" : "--direct"};
+        const auto control = spawn(args, s.env, 45000);
+        const auto capped = run(args, 256, 45000);
+        const auto prefix = (pooled ? "cuMemAllocAsync " : "cuMemAlloc_v2 ") + std::to_string(probe_bytes);
+        if (control.exit_code || capped.exit_code != 3 || control.timed_out || capped.timed_out ||
+            !control.err.empty() || !capped.err.empty() || control.out != prefix + " 0\n" ||
+            capped.out != prefix + " 2\n") {
+            throw std::runtime_error("MPS probe " + args.back() + " failed, uncapped: " +
+                                     details(control) + ", 256 MiB: " + details(capped));
+        }
+        std::fprintf(stderr, "MPS %s %s bytes: uncapped=0, 256 MiB=2\n", s.gpu.c_str(), prefix.c_str());
     }
 }
 
 std::string MpsSession::uuid() const { return state_->gpu; }
 
-ProcessResult MpsSession::run(const Strings& argv, unsigned cap_mib, int timeout_ms) {
+ProcessResult MpsSession::run(const Strings& argv, unsigned cap_mib, int timeout_ms, bool preload) {
     if (!cap_mib) throw std::invalid_argument("expected a positive MPS limit");
     auto env = state_->env;
+    // Native calibration and both limits must load the same modules even for empty minimum inputs.
+    if (preload) env.push_back("CUDA_MODULE_LOADING=EAGER");
     if (!argv.empty() && fs::path(argv[0]).filename() == "dotnet") {
         env.push_back("DOTNET_ROOT=" + fs::canonical(argv[0]).parent_path().string());
     }
@@ -226,7 +234,7 @@ namespace rt {
 struct MpsSession::State {};
 MpsSession::MpsSession() { throw Unavailable("CUDA MPS requires Linux"); }
 std::string MpsSession::uuid() const { throw Unavailable("CUDA MPS requires Linux"); }
-ProcessResult MpsSession::run(const std::vector<std::string>&, unsigned, int) {
+ProcessResult MpsSession::run(const std::vector<std::string>&, unsigned, int, bool) {
     throw Unavailable("CUDA MPS requires Linux");
 }
 #endif

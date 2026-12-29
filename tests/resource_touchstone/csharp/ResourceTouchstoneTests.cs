@@ -8,13 +8,15 @@ internal static class ResourceTouchstoneTests
 {
     private const ulong MiB = 1 << 20;
     private const string Worker = "--resource-worker";
+    private const string Admission = "--resource-admission";
 
     private static ulong Bytes(ulong elements) => checked(elements * sizeof(uint));
 
-    private static ResourceTouchstone Create(ulong minimum = 4 * MiB, ulong maximum = 96 * MiB, ulong count = 5) =>
-        new([Environment.ProcessPath!, typeof(ResourceTouchstoneTests).Assembly.Location, Worker],
+    private static ResourceTouchstone Create(ulong minimum = 4 * MiB, ulong maximum = 96 * MiB, ulong count = 5,
+                                             bool admission = false) =>
+        new([Environment.ProcessPath!, typeof(ResourceTouchstoneTests).Assembly.Location, admission ? Admission : Worker],
             minimum: (() => Bytes(MiB), minimum),
-            maximum: (() => Bytes(24 * MiB), maximum, "CUDA错误2"),
+            maximum: (() => Bytes(24 * MiB), maximum, admission ? "admission(grid)" : "CUDA错误2"),
             compute: (() => (2, 3, 2 + 3), (2, 3, count)));
 
     private static void ExpectMismatch(Action assertion)
@@ -26,9 +28,9 @@ internal static class ResourceTouchstoneTests
 
     public static int Main(string[] args)
     {
-        if (args is [Worker, var phase])
+        if (args is [Worker or Admission, var phase])
         {
-            try { return Measure(phase); }
+            try { return Measure(phase, args[0] == Admission); }
             catch (Exception error)
             {
                 Console.Error.WriteLine(error);
@@ -53,17 +55,21 @@ internal static class ResourceTouchstoneTests
             test.AssertMinimum();
             test.AssertUpper();
             test.AssertLower();
+            test.Dispose();
+            using var admission = Create(admission: true);
+            admission.AssertUpper();
+            admission.AssertLower();
         }
         catch (PlatformNotSupportedException error)
         {
             Console.Error.WriteLine(error.Message);
             return 77;
         }
-        Console.WriteLine("C# minimum, upper and lower checks passed");
+        Console.WriteLine("C# minimum, upper, lower and admission checks passed");
         return 0;
     }
 
-    private static int Measure(string phase)
+    private static int Measure(string phase, bool admission)
     {
         var elements = phase switch
         {
@@ -79,7 +85,13 @@ internal static class ResourceTouchstoneTests
             Check(cuCtxSetCurrent(context));
             using var trace = new CudaTrace();
             trace.Reset();
-            int code = cuMemAlloc_v2(out var pointer, checked((nuint)Bytes(elements)));
+            var bytes = checked((nuint)Bytes(elements));
+            if (admission)
+            {
+                Check(cuMemGetInfo_v2(out var available, out _));
+                if (bytes > available) return CudaTrace.ReportAdmission("grid", bytes, available);
+            }
+            int code = cuMemAlloc_v2(out var pointer, bytes);
             if (code == 2) return CudaTrace.ReportOom("cuMemAlloc", code);
             Check(code);
             try

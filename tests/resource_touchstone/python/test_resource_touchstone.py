@@ -44,7 +44,7 @@ def case(**changes):
     return ResourceTouchstone(**(arguments | changes))
 
 
-OOM = ErrorEvidence("workload.Allocation", "cuMemAllocAsync", 2)
+OOM = ErrorEvidence("workload.Allocation", "cuMemAlloc", 2)
 FAILURE = ResourceResult(ALLOCATION_ERROR_EXIT_CODE, "allocation_error", 1, error=OOM)
 
 
@@ -62,12 +62,15 @@ class Device:
     def __exit__(self, *exc):
         pass
 
-    def sample(self, entry, factory):
-        self.samples.append((entry, factory))
-        return self.sample_bytes
-
-    def record(self, **record):
-        pass
+    def _dispatch(self, entry, args, cap, *, factory, phase):
+        if phase == "headroom_calibration":
+            self.samples.append((entry, factory))
+            peak = entry(*factory())
+            result = ResourceResult(0, "success", 1, peak_bytes=peak)
+            free = cap * MIB - peak - self.sample_bytes if type(self.sample_bytes) is int else self.sample_bytes
+            return result, dict(live_bytes=peak, free_bytes=free, runtime_pool_bytes=getattr(self, "runtime_pool_bytes", 0))
+        result = self.run(entry, factory, cap)
+        return result, dict(live_bytes=0, free_bytes=0, runtime_pool_bytes=getattr(self, "runtime_pool_bytes", 0))
 
     def run(self, entry, factory, cap):
         self.runs.append((entry, factory, cap))
@@ -374,7 +377,7 @@ def test_invalid_headroom_does_not_launch_or_poison_cache(sample):
     device = Device(sample_bytes=sample)
     resource = case()
     with patch.object(helper, "_CudaSession", return_value=device):
-        with pytest.raises(AssertionError, match="nonnegative integer"):
+        with pytest.raises(AssertionError, match="nonnegative integer|invalid free memory"):
             resource.assert_minimum()
         assert not device.runs
         device.sample_bytes = 1
@@ -573,7 +576,9 @@ def test_scan_samples_witness_only_simultaneous_reserves(monkeypatch, reserves, 
         if exact:
             extra = int(track_direct) * MIB
             assert helper._observe_device(workload, (), {}, 1024 * MIB, ledger) == 34 * MIB + extra
-            assert ledger["headroom_bytes"] == 134 * MIB - extra
+            assert ledger["free_bytes"] == 888 * MIB and ledger["live_bytes"] == 2 * MIB + extra
+            assert helper._live_headroom(1024 * MIB, ledger["live_bytes"], ledger["live_bytes"],
+                                         ledger["free_bytes"]) == 134 * MIB - extra
             expected = {"torch": 2 * MIB, "cuda_pool": 32 * MIB}
             if track_direct:
                 expected["nonpool"] = 3 * MIB
@@ -822,3 +827,66 @@ def test_missing_optional_warp_is_not_a_cause_of_a_cuda_allocation_failure(monke
         with helper._warp_runtime_pool(ledger), helper._watch_warp_scans(True, ledger):
             raise helper.CudaAllocationError("cudaMalloc", 2)
     assert helper._error_chain(caught.value) == ()
+
+
+@pytest.mark.parametrize("stage, rule, stderr, accepted", [
+    ("cuMemAlloc_v2", "CUDA错误2", "cuMemAlloc (2) out of memory\n", True),
+    ("cuMemAllocAsync", "CUDA错误2", "cuMemAllocAsync (2) out of memory\n", False),
+    ("cuMemAllocAsync", "cuMemAllocAsync(2)", "cuMemAllocAsync (2) out of memory\n", True),
+    ("cudaMallocAsync", "cudaMallocAsync(2)|admission(grid)", "cudaMallocAsync (2) out of memory\n", True),
+    ("cudaMalloc", "CUDA错误2", "", False),
+    ("cudaMalloc", "CUDA错误2", "cuMemAlloc (2) out of memory\n", False),
+    ("cudaMalloc", "CUDA错误2", "cudaMalloc (2) out of memory\nCUDA error 700\n", False),
+])
+def test_cuda_error_needs_same_evidence_in_both_protocols(monkeypatch, stage, rule, stderr, accepted):
+    import ctypes
+
+    api = stage.removesuffix("_v2")
+    native = helper._Process(3, 0, f"{api} 2\n".encode(), stderr.encode())
+    overhead = ctypes.c_uint64()
+    verdict = helper._native().rt_validate_native(native, 95, 20 * MIB + 1, 21, rule.encode(), overhead)
+    assert (verdict == 0) == accepted
+
+    original = replace(FAILURE, error=replace(OOM, stage=stage))
+    frame = helper._PREFIX + json.dumps({"result": asdict(original), "ledger": {}})
+    child = SimpleNamespace(stdout=frame, stderr=stderr, returncode=3, timed_out=False)
+    session = helper._CudaSession()
+    monkeypatch.setattr(session, "_spawn", lambda *args: child)
+    monkeypatch.setattr(session, "record", lambda **kw: None)
+    result, _ = session._dispatch(execute, (), 21, phase="touchstone")
+    with patch.object(helper, "_CudaSession", return_value=Device(result)):
+        resource = case(maximum=(target_input, 20 * MIB + 1, (rule,)))
+        if accepted:
+            resource.assert_lower()
+        else:
+            with pytest.raises(AssertionError):
+                resource.assert_lower()
+
+
+def test_bad_calibration_peak_is_not_cached_or_used_to_increase_limit():
+    class BadCalibration(Device):
+        def _dispatch(self, *args, **kwargs):
+            result, ledger = super()._dispatch(*args, **kwargs)
+            if len(self.samples) == 1:
+                return replace(result, peak_bytes=result.peak_bytes + 1), ledger
+            return result, ledger
+
+    resource = case()
+    device = BadCalibration()
+    with patch.object(helper, "_CudaSession", return_value=device):
+        with pytest.raises(AssertionError, match="expected measured peak"):
+            resource.assert_upper()
+        assert not device.runs
+        resource.assert_upper()
+    assert len(device.samples) == 2
+    assert device.runs == [(execute, target_input, 23)]
+
+
+def test_error_chain_and_embedded_nul_cannot_broaden_the_rule():
+    cause = helper.ExceptionEvidence("builtins.RuntimeError", 700)
+    bad = replace(FAILURE, error=replace(OOM, chain=(cause,)))
+    with patch.object(helper, "_CudaSession", return_value=Device(bad)):
+        with pytest.raises(AssertionError, match="did not match"):
+            case().assert_lower()
+    with pytest.raises(ValueError, match="NUL"):
+        case(maximum=(target_input, 20 * MIB + 1, ("CUDA错误2\0|other",)))
