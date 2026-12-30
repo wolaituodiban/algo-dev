@@ -6,6 +6,8 @@
 
 函数：`../verifier/shortest_path_verifier_example.py::evaluate_path`
 dataclass：`../verifier/shortest_path_verifier_example.py::EvaluatePathResult`
+预算函数：`../verifier/shortest_path_verifier_example.py::evaluate_path_budget`
+资源适配：`../tests/verifier/shortest_path_verifier_example/evaluate_path_resources.py`
 
 | 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
@@ -28,6 +30,8 @@ dataclass：`../verifier/shortest_path_verifier_example.py::EvaluatePathResult`
 
 函数：`../verifier/shortest_path_verifier_example.py::scan_path`
 dataclass：`../verifier/shortest_path_verifier_example.py::ScanPathResult`
+预算函数：`../verifier/shortest_path_verifier_example.py::scan_path_budget`
+资源适配：`../tests/verifier/shortest_path_verifier_example/scan_path_resources.py`
 
 | 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
@@ -40,22 +44,23 @@ dataclass：`../verifier/shortest_path_verifier_example.py::ScanPathResult`
 
 | 试金石 | 单元测试 |
 |---|---|
-| 金5 | `../tests/verifier/shortest_path_verifier_example/test_scan_path.py::test_t5_single_vertex_wrong_target` |
-| 金6 | `../tests/verifier/shortest_path_verifier_example/test_scan_path.py::test_t6_non_edge_weight` |
-| 金7 | `../tests/verifier/shortest_path_verifier_example/test_scan_path.py::test_t7_repeated_last_vertex` |
+| 金8 | `../tests/verifier/shortest_path_verifier_example/test_scan_path.py::test_t8_single_vertex_wrong_target` |
+| 金9 | `../tests/verifier/shortest_path_verifier_example/test_scan_path.py::test_t9_non_edge_weight` |
+| 金10 | `../tests/verifier/shortest_path_verifier_example/test_scan_path.py::test_t10_repeated_last_vertex` |
 
-## A2 HasDuplicatePrefix
+## A2 HasDuplicate
 
-函数：`../verifier/shortest_path_verifier_example.py::has_duplicate_prefix`
-dataclass：`../verifier/shortest_path_verifier_example.py::HasDuplicatePrefixResult`
+函数：`../verifier/HasDuplicate.cs::Examples.Verifier.Duplicate.HasDuplicate`
+预算函数：`../verifier/HasDuplicate.cs::Examples.Verifier.Duplicate.Budget`
+资源适配：`../tests/verifier/duplicate/DuplicateResources.cs`
 
-| 方向 | 方案变量 | 形参 / dataclass属性名称 |
+| 方向 | 方案变量 | 代码变量 |
 |---|---|---|
 | 输入 | 候选路径 | `path` |
-| 输入 | 检查位置 | `index` |
-| 输出 | 重复判定 | `duplicate` |
+| 输入 | 顶点数 | `vertexCount` |
+| 输出 | 重复判定 | `return` |
 
 | 试金石 | 单元测试 |
 |---|---|
-| 金8 | `../tests/verifier/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t8_repeated_prefix` |
-| 金9 | `../tests/verifier/shortest_path_verifier_example/test_has_duplicate_prefix.py::test_t9_empty_prefix` |
+| 金14 | `../tests/verifier/duplicate/DuplicateTests.cs::DuplicateTests::T14LastVertex` |
+| 金15 | `../tests/verifier/duplicate/DuplicateTests.cs::DuplicateTests::T15DistinctWords` |

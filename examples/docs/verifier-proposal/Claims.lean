@@ -9,27 +9,21 @@ namespace A2
 def DuplicateAt {α : Type} (path : List α) (i : Fin path.length) : Prop :=
   ∃ j : Fin path.length, j.val < i.val ∧ path[j.val] = path[i.val]
 
-def Exits {α : Type} (path : List α) (target : α) (limit : Nat) (result : ScanResult) : Prop :=
-  (result.found = true ∧
-    ∃ j < limit, path[j]? = some target ∧ (∀ q < j, path[q]? ≠ some target) ∧ result.comparisons = j + 1) ∨
-  (result.found = false ∧ (∀ j < limit, path[j]? ≠ some target) ∧ result.comparisons = limit)
-
 def claim6_21 : Prop :=
-  ∀ (α : Type) [DecidableEq α] (path : List α) (i : Fin path.length),
-    (hasDuplicatePrefix path i).found = true ↔ DuplicateAt path i
+  ∀ (α : Type) [DecidableEq α] (path order : List α),
+    order.Perm path → (hasDuplicate order = true ↔ ¬ path.Nodup)
 
 def claim6_211 : Prop :=
-  ∀ (α : Type) [DecidableEq α] (path : List α) (i : Fin path.length),
-    Exits path path[i.val] i.val (hasDuplicatePrefix path i)
+  (∀ (α : Type) [DecidableEq α] (order : List α) (v : α), (mark order).seen v = true ↔ v ∈ order) ∧
+  (∀ v : Nat, v / 32 * 32 + v % 32 = v)
 
 def claim6_23 : Prop :=
-  ∀ (α : Type) [DecidableEq α] (path : List α) (i : Fin path.length),
-    (hasDuplicatePrefix path i).comparisons ≤ i.val
+  ∀ (α : Type) [DecidableEq α] (path : List α),
+    (mark path).visits = path.length ∧ (mark path).writes ≤ 2 * path.length
 
-def claim6_231 : Prop :=
-  ∀ (α : Type) [DecidableEq α] (path : List α) (i : Fin path.length),
-    let result := hasDuplicatePrefix path i
-    result.comparisons ≤ i.val ∧ (i.val = 0 → result = ⟨false, 0⟩)
+def claim6_25 : Prop :=
+  (∀ n m, bytes n m = 4 * (n + (m + 31) / 32 + 1)) ∧
+    bytes 1 1 = 12 ∧ bytes (2^24) 33 = 67108876
 
 end A2
 
@@ -55,9 +49,8 @@ def claim6_112 : Prop :=
       endpoints D X.P = true ∧ Adjacent D (X.P.take (n + 1))
 
 def claim6_113 : Prop :=
-  ∀ (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D)
-    (n : Nat) (h : n < X.P.length),
-    (scanEdges D X.P (endpoints D X.P) n h).repeated = true ↔ DuplicateBefore X.P n
+  ∀ (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D) (h : X.P ≠ []),
+    (scanPath D X h).repeated = true ↔ ¬ C1 X
 
 def claim6_12 : Prop :=
   ∀ (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D) (h : X.P ≠ []),
@@ -71,7 +64,11 @@ def claim6_13 : Prop :=
   ∀ (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D) (h : X.P ≠ []),
     let counts := (scanPath D X h).counts
     let k := X.P.length - 1
-    counts.edgeIterations = k ∧ counts.duplicateCalls ≤ k + 1 ∧ counts.comparisons ≤ k * (k + 1) / 2
+    counts.edgeIterations = k ∧ counts.duplicateCalls = 1 ∧ counts.visits = X.P.length
+
+def claim6_15 : Prop :=
+  (∀ n m, bytes n m = 4 * (n + (m + 31) / 32 + 1)) ∧
+    bytes 1 1 = 12 ∧ bytes (2^24) 33 = 67108876
 
 end A1
 
@@ -101,7 +98,11 @@ def claim6_03 : Prop :=
   ∀ (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)] (X : Decision D),
     let counts := (run D X).2
     let k := X.P.length - 1
-    counts.edgeIterations = k ∧ counts.duplicateCalls ≤ X.P.length ∧ counts.comparisons ≤ k * (k + 1) / 2
+    counts.edgeIterations = k ∧ counts.duplicateCalls = (if X.P = [] then 0 else 1) ∧ counts.visits = X.P.length
+
+def claim6_05 : Prop :=
+  (∀ m, bytes 0 m = 0) ∧ (∀ n m, n > 0 → bytes n m = 4 * (n + (m + 31) / 32 + 1)) ∧
+    bytes (2^24) 33 = 67108876
 
 end A0
 

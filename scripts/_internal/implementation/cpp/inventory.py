@@ -44,12 +44,12 @@ def _arguments():
     return args
 
 
-def _declarations(scope, path):
+def _declarations(scope, paths):
     for node in scope.get_children():
-        if not node.location.file or Path(node.location.file.name) != path:
+        if not node.location.file or Path(node.location.file.name) not in paths:
             continue
         if node.kind in SCOPES:
-            yield from _declarations(node, path)
+            yield from _declarations(node, paths)
         elif node.kind in FUNCTIONS | {Kind.VAR_DECL} and node.is_definition():
             yield node
 
@@ -110,18 +110,19 @@ def _literal(node):
 
 
 class TranslationUnit:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, generated=None):
         if cindex is None:
             raise ValueError("缺少 libclang，请在技能目录用 uv run 执行检查")
         path = path.resolve()
+        overlays = [(str(generated[0]), generated[1])] if generated else []
         try:
-            unit = cindex.Index.create().parse(str(path), args=_arguments())
+            unit = cindex.Index.create().parse(str(path), args=_arguments(), unsaved_files=overlays)
         except (cindex.TranslationUnitLoadError, cindex.LibclangError) as error:
             raise ValueError(f"Clang 无法解析 {path}：{error}") from error
         for diagnostic in unit.diagnostics:
             if diagnostic.severity >= cindex.Diagnostic.Error:
                 raise ValueError(f"C++ 源码解析失败：{diagnostic}")
-        self.nodes = list(_declarations(unit.cursor, path))
+        self.nodes = list(_declarations(unit.cursor, {path, generated[0]} if generated else {path}))
 
     def function(self, function):
         matches = [n for n in self.nodes if n.kind in FUNCTIONS and _name(n) == function and _body(n)]
@@ -155,7 +156,7 @@ class TranslationUnit:
                 raise ValueError(f"{label} 期望须与方案字面量 {expected!r} 一致")
         errors = _literal(fields[4])
         errors = (errors,) if isinstance(errors, str) else errors
-        if not isinstance(errors, tuple) or len(errors) != len(memory.errors) or set(errors) != memory.errors:
+        if errors != ("|".join(sorted(memory.errors)),):
             raise ValueError("maximum 允许的错误须与方案一致")
         return _location(node), header
 

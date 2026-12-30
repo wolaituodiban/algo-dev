@@ -315,63 +315,86 @@ def memory_cases(files):
     cases = tests.with_name("resource_cases.py")
     copied = tests.with_name("resource_touchstone.py")
     copied.write_bytes((SCRIPT.parents[1] / "resource_touchstone/python/resource_touchstone.py").read_bytes())
-    cases.write_text("""from tests.resource_touchstone import ResourceTouchstone as Stone
+    cases.write_text("""from tests.resource_touchstone import ResourceTouchstone
 from src.实现 import Pipeline, budget
 
-def small(): return (1,)
-def large(): return (2,)
-def recount(): return (3, 0, 4)
 
-CASE = Stone(entry=Pipeline.run, budget=budget, minimum=(small, 58),
-             maximum=(large, 77594653, ("CUDA错误2",)), compute=(recount, (3, 0, 4)))
+def minimum_inputs(): return (1,)
+def maximum_inputs(): return (2,)
+def compute_counts(): return (3, 0, 4)
 """, encoding="utf-8")
-    methods = {"minimum": ["assert_minimum_budget", "assert_minimum"],
-               "maximum": ["assert_maximum_budget", "assert_upper", "assert_lower"], "compute": ["assert_compute"]}
-    rows = []
-    with tests.open("a", encoding="utf-8") as stream:
-        stream.write("\nfrom tests.resource_cases import CASE\n")
-        for i, (role, calls) in enumerate(methods.items(), 4):
-            rows.append(f"| 金{i} | `../tests/test_pipeline.py::test_{role}` |")
-            stream.write(f"\ndef test_{role}():\n" + "".join(f"    CASE.{method}()\n" for method in calls))
-    replace(files["map"], "\n\n## A2\n", "\n" + "\n".join(rows) + "\n\n## A2\n")
     target = "dataclass：`../src/实现.py::RunResult`"
     replace(
         files["map"], target,
-        target + "\n预算函数：`../src/实现.py::budget`\n试金石对象：../tests/resource_cases.py::CASE",
+        target + "\n预算函数：`../src/实现.py::budget`\n资源适配：../tests/resource_cases.py",
     )
     with files["source"].open("a", encoding="utf-8") as stream:
         stream.write("\ndef budget(x, /, *, config):\n    return 58\n")
     return {**files, "cases": cases, "helper": copied}
 
 
-def test_three_resource_tests_use_registered_instance_and_exact_copy(memory_cases):
-    result = run_map(memory_cases)
-    assert result.stdout == "校验通过\n"
+def test_generate_all_cases_and_replace_stale_file(memory_cases):
+    output = memory_cases["cases"].with_name("test_resource_cases_generated.py")
+    original = memory_cases["cases"].read_bytes()
+    assert run_map(memory_cases).stdout == "校验通过\n"
+    content = output.read_text(encoding="utf-8")
+    assert "entry=cases.Pipeline.run," in content
+    assert "budget=cases.budget," in content
+    assert "minimum=(cases.minimum_inputs, 58)" in content
+    assert "maximum=(cases.maximum_inputs, 77594653, ('CUDA错误2',))" in content
+    assert "compute=(cases.compute_counts, (3, 0, 4))" in content
+    assert [line.strip() for line in content.splitlines() if line.startswith("    RESOURCE.")] == [
+        "RESOURCE.assert_minimum_budget()", "RESOURCE.assert_minimum()",
+        "RESOURCE.assert_maximum_budget()", "RESOURCE.assert_upper()", "RESOURCE.assert_lower()",
+        "RESOURCE.assert_compute()",
+    ]
+    assert content.count("def test_t") == 3
+    output.write_text("tampered", encoding="utf-8")
+    assert run_map(memory_cases).returncode == 0
+    assert output.read_text(encoding="utf-8") == content
+    replace(memory_cases["proposal"], "R=58字节", "R=59字节")
+    assert run_map(memory_cases).returncode == 0
+    assert output.read_text(encoding="utf-8") == content.replace("inputs, 58", "inputs, 59")
+    assert memory_cases["cases"].read_bytes() == original
 
 
 @pytest.mark.parametrize("role,before,after,diagnostic", [
-    ("map", "试金石对象：../tests/resource_cases.py::CASE\n", "", "缺少试金石对象"),
-    ("cases", "entry=Pipeline.run", "entry=budget", "entry 与登记"),
-    ("cases", "budget=budget", "budget=Pipeline.run", "budget 与登记"),
-    ("cases", "budget=budget", "budget=budget, extra=1", "五个参数"),
-    ("cases", "small, 58", "small, 59", "minimum 期望"),
-    ("cases", "large, 77594653", "large, True", "maximum 期望"),
-    ("cases", "CUDA错误2", "MemoryError", "错误须与方案一致"),
-    ("cases", "compute=(recount, (3, 0, 4))", "compute=(recount, (3, 0, 5))", "compute 期望"),
-    ("cases", "def small()", "def small(size)", "须无参"),
-    ("tests", "CASE.assert_upper()", "CASE.assert_upper(1)", "仅调用"),
-    ("tests", "CASE.assert_upper()", "CASE.assert_lower()", "仅调用"),
-    ("tests", "CASE.assert_lower()", "pass", "仅调用"),
-    ("tests", "CASE.assert_compute()", "OTHER.assert_compute()", "登记的试金石对象"),
-    ("tests", "CASE.assert_compute()", "assert True\n    CASE.assert_compute()", "仅调用"),
-    ("tests", "def test_compute():", "def test_compute(request):", "无参"),
-    ("tests", "def test_minimum():", "@pytest.mark.skip\ndef test_minimum():", "装饰器"),
+    ("map", "资源适配：../tests/resource_cases.py\n", "", "缺少资源适配"),
+    ("map", "资源适配：", "资源适配：../tests/resource_cases.py\n资源适配：", "唯一登记"),
+    ("map", "资源适配：", "试金石对象：", "映射格式之外"),
+    ("cases", "Pipeline, budget", "Other, budget", "entry 与登记"),
+    ("cases", "Pipeline, budget", "Pipeline, other", "budget 与登记"),
+    ("cases", "import ResourceTouchstone", "import Other", "公共 ResourceTouchstone"),
+    ("cases", "def minimum_inputs()", "def minimum_inputs(size)", "须无参"),
+    ("cases", "def maximum_inputs()", "def target_inputs()", "无法定位"),
+    ("cases", "def compute_counts()", "def compute_counts(*args)", "须无参"),
+    ("proposal", "77594653", "0", "最大显存须为正"),
+    ("proposal", "CUDA错误2", "CUDA错误2|other", "错误白名单"),
 ])
-def test_resource_object_and_methods_must_match(memory_cases, role, before, after, diagnostic):
+def test_resource_adapter_must_match(memory_cases, role, before, after, diagnostic):
     replace(memory_cases[role], before, after)
     result = run_map(memory_cases)
     assert result.returncode == 1
     assert diagnostic in result.stdout
+    assert not memory_cases["cases"].with_name("test_resource_cases_generated.py").exists()
+
+
+def test_error_after_resource_binding_preserves_output(memory_cases):
+    output = memory_cases["cases"].with_name("test_resource_cases_generated.py")
+    output.write_bytes(b"unchanged")
+    replace(memory_cases["map"], "test_update", "absent")
+    assert run_map(memory_cases).returncode == 1
+    assert output.read_bytes() == b"unchanged"
+
+
+def test_generation_never_overwrites_an_ordinary_test(memory_cases):
+    output = memory_cases["cases"].with_name("test_resource_cases_generated.py")
+    original = memory_cases["tests"].read_bytes()
+    output.write_bytes(original)
+    replace(memory_cases["map"], "test_pipeline.py::test_run", output.name + "::test_run")
+    result = run_map(memory_cases)
+    assert result.returncode == 1 and "生成文件与输入" in result.stdout
+    assert output.read_bytes() == original
 
 
 def test_changing_only_helper_line_endings_fails(memory_cases):
@@ -382,19 +405,15 @@ def test_changing_only_helper_line_endings_fails(memory_cases):
     assert "字节不同" in run_map(memory_cases).stdout
 
 
-@pytest.mark.parametrize(("number", "name"), [(4, "minimum"), (6, "compute")])
-def test_cli_rejects_split_minimum_and_compute_entries(memory_cases, number, name):
-    row = f"| 金{number} | `../tests/test_pipeline.py::test_{name}` |"
-    replace(memory_cases["tests"], "def test_run(): pass", "def test_run(): pass\ndef test_part(): pass")
-    replace(memory_cases["map"], row, row + "\n" + row.replace(f"test_{name}`", "test_part`"))
+@pytest.mark.parametrize("number", (4, 5, 6))
+def test_cli_rejects_explicit_resource_entries(memory_cases, number):
+    replace(memory_cases["map"], "\n\n## A2\n", f"\n| 金{number} | ../tests/test_pipeline.py::test_run |\n\n## A2\n")
     result = run_map(memory_cases)
     assert result.returncode == 1
-    assert f"A0 金{number} 应对应一个测试入口，登记了 2 个" in result.stdout
+    assert f"A0 金{number} 资源测试自动生成" in result.stdout
 
 
 @pytest.mark.parametrize(("old", "new", "error"), [
-    ("| 金5 | `../tests/test_pipeline.py::test_maximum` |\n", "", "金5 缺少单元测试映射"),
-    ("| 金5 |", "| 金5（上限成功） |", "不加职责后缀"),
     ("预算函数：`../src/实现.py::budget`\n", "", "金5 缺少预算函数入口"),
     ("::budget`", "::absent`", "无法静态确认输入接口"),
     ("::budget`", "::Pipeline.run`", "预算函数须独立"),
@@ -472,7 +491,7 @@ def test_native_budget_with_matching_signature_requires_the_constructor_to_use_i
     replace(memory_cases["map"], "实现.py::budget", "budget.cpp::budget")
     replace(memory_cases["source"], "run(self, x: int, /, *, config: Config)",
             "run(self, x: int, config: Config)")
-    assert run_map(memory_cases).stdout == "A0 试金石对象：budget 与登记的源码入口不符\n"
+    assert "资源适配须同为" in run_map(memory_cases).stdout
 
 
 def test_cli_rejects_budget_without_memory_touchstones(files):
@@ -904,30 +923,44 @@ struct DemoCase {
     static resource::Counts recount();
 };
 using ResourceTouchstone = resource::ResourceTouchstone<DemoCase>;
-const ResourceTouchstone CASE{demo::run, demo::budget, 58, 77594653, "CUDA错误2", {3, 0, 4}};
-const ResourceTouchstone OTHER{};
-void test_minimum() { CASE.assert_minimum_budget(); CASE.assert_minimum(); }
-void test_maximum() { CASE.assert_maximum_budget(); CASE.assert_upper(); CASE.assert_lower(); }
-void test_compute() { CASE.assert_compute(); }
+#include "pipeline_tests.resources.inc"
 """, encoding="utf-8")
     mapping = files["map"]
     text = mapping.read_text(encoding="utf-8")
     replace(mapping, text[text.index("函数："):text.index("|---|")], """函数：../src/pipeline.cpp::demo::run
 预算函数：../src/pipeline.cpp::demo::budget
-试金石对象：../tests/pipeline_tests.cpp::CASE
+资源适配：../tests/pipeline_tests.cpp
 
 | 方向 | 方案变量 | 代码变量 |
 """)
     replace(mapping, "| 长度 | length |", "| 长度 | x |")
     replace(mapping, "| 有效性 | valid |", "| 有效性 | return |")
-    for role in ("minimum", "maximum", "compute"):
-        replace(mapping, f"test_pipeline.py::test_{role}", f"pipeline_tests.cpp::test_{role}")
     return {**files, "cpp": source, "header": header, "cases": tests}
 
 
 def test_cpp_binds_distinct_declarations_and_definitions_without_linking(cpp):
     result = run_map(cpp)
     assert (result.returncode, result.stdout, result.stderr) == (0, "校验通过\n", "")
+
+
+def test_cpp_generated_include_tracks_proposal(cpp):
+    output = cpp["cases"].with_suffix(".resources.inc")
+    output.write_bytes(b"not C++")
+    assert run_map(cpp).returncode == 0
+    text = output.read_text(encoding="utf-8")
+    assert "demo::run, demo::budget," in text and "77594653ULL" in text
+    assert "void test_t4_minimum_memory()" in text
+    assert text.index("assert_maximum_budget") < text.index("assert_upper") < text.index("assert_lower")
+    assert text.count("RESOURCE.assert_") == 6
+
+
+def test_cpp_rejects_an_inline_copy_of_the_generated_tests(cpp):
+    assert run_map(cpp).returncode == 0
+    generated = cpp["cases"].with_suffix(".resources.inc")
+    replace(cpp["cases"], '#include "pipeline_tests.resources.inc"', generated.read_text(encoding="utf-8"))
+    generated.unlink()
+    assert "须包含生成文件" in run_map(cpp).stdout
+    assert not generated.exists()
 
 
 def test_cpp_rejects_local_substitute_even_with_the_public_header_included(cpp):
@@ -969,9 +1002,9 @@ def test_cpp_rejects_changed_c_header(cpp):
 
 
 def test_cpp_rejects_local_assertion_specialization(cpp):
-    replace(cpp["cases"], "const ResourceTouchstone CASE", """
+    replace(cpp["cases"], '#include "pipeline_tests.resources.inc"', """
 template<> void resource::ResourceTouchstone<DemoCase>::assert_compute() const {}
-const ResourceTouchstone CASE""")
+#include "pipeline_tests.resources.inc"\n""")
     result = run_map(cpp)
     assert result.returncode == 1
     assert "assert_compute 须来自公共头文件" in result.stdout
@@ -989,18 +1022,8 @@ def test_cpp_requires_the_same_source_declaration_even_with_the_same_qualified_n
     ("map", "| 长度 | x |", "| 长度 | config |", "输出 长度 → config"),
     ("map", "| 有效性 | return |", "| 有效性 | return.missing |", "输出 有效性 → return.missing"),
     ("cpp", "const Number& config) { return", "const Number& config = 1) { return", "调用签名不一致"),
-    ("cases", "demo::run, demo::budget", "demo::other, demo::budget", "entry 与登记"),
-    ("cases", "demo::budget, 58", "demo::wrong, 58", "budget 与登记"),
-    ("cases", "58, 77594653", "59, 77594653", "minimum 期望"),
-    ("cases", "58, 77594653", "58, 77594654", "maximum 期望"),
-    ("cases", "CUDA错误2", "MemoryError", "错误须与方案一致"),
-    ("cases", "3, 0, 4", "3, 0, 5", "compute 期望"),
-    ("cases", "const ResourceTouchstone CASE", "ResourceTouchstone CASE", "须为 const ResourceTouchstone"),
-    ("cases", "void test_compute()", "void test_compute(int arg)", "无参 void"),
-    ("cases", "CASE.assert_upper();", "CASE.assert_lower();", "仅调用"),
-    ("cases", "CASE.assert_minimum_budget();", "", "仅调用"),
-    ("cases", "CASE.assert_compute();", "OTHER.assert_compute();", "登记的试金石对象"),
-    ("cases", "CASE.assert_compute();", "if (false) CASE.assert_compute();", "仅调用"),
+    ("cases", '#include "pipeline_tests.resources.inc"', '', '唯一直接构造'),
+    ("cases", 'using ResourceTouchstone =', 'using Other =', '解析失败'),
 ])
 def test_cpp_resource_registration_and_body_are_checked(cpp, role, before, after, diagnostic):
     replace(cpp[role], before, after)
@@ -1180,11 +1203,50 @@ def test_csharp_qualified_names_cannot_reuse_the_same_test(files, csharp_tests):
     assert any("测试入口已登记给 金1" in error for error in check_map(files["map"]))
 
 
-def test_csharp_test_cannot_replace_resource_pytest(memory_cases, csharp_tests):
-    from scripts._internal.implementation.check import check_map
+@pytest.fixture
+def cs_resources(memory_cases, csharp):
+    cases = csharp.with_name("PipelineCases.cs")
+    replace(csharp, "class Pipeline {", """class Pipeline {
+    public static ulong Budget(int x, in Dictionary<string, int[]> config) => 0;
+""")
+    replace(memory_cases["map"], "实现.py::budget", "Pipeline.cs::Demo.Pipeline.Budget")
+    replace(memory_cases["map"], "../tests/resource_cases.py", "../src/PipelineCases.cs")
+    cases.write_text("""namespace Demo;
+public static class PipelineCases {
+    public static string[] Command() => [];
+    public static ulong MinimumBudget(BudgetFn fn) => fn(1, new());
+    public static ulong MaximumBudget(BudgetFn fn) => fn(2, new());
+    public static (ulong, ulong, ulong) Recount() => (3, 0, 4);
+    public static int Measure(string phase, Entry fn) => 0;
+}
+""", encoding="utf-8")
+    return {**memory_cases, "cs": csharp, "adapter": cases}
 
-    replace(memory_cases["map"], "../tests/test_pipeline.py::test_minimum", "../tests/PipelineTests.cs::Other::Minimum")
-    assert any("资源试金石须登记 pytest 函数" in error for error in check_map(memory_cases["map"]))
+
+def test_csharp_generates_three_resource_tests(cs_resources):
+    result = run_map(cs_resources)
+    assert result.returncode == 0, result.stdout
+    text = cs_resources["adapter"].with_suffix(".g.cs").read_text(encoding="utf-8")
+    assert "Cases.Measure(phase, global::Demo.Pipeline.Run)" in text
+    assert "Cases.MinimumBudget(global::Demo.Pipeline.Budget), 58UL" in text
+    assert "Cases.MaximumBudget(global::Demo.Pipeline.Budget), 77594653UL" in text
+    assert '"CUDA错误2"' in text and "(3UL, 0UL, 4UL)" in text
+    assert text.count("Xunit.Fact") == 3
+    assert text.index("AssertMaximumBudget") < text.index("AssertUpper") < text.index("AssertLower")
+
+
+@pytest.mark.parametrize("role,before,after,diagnostic", [
+    ("adapter", "Recount()", "Recount(int x)", "Recount 须为"),
+    ("adapter", "static int Measure", "int Measure", "Measure 须为"),
+    ("adapter", "public static int Measure", "private static int Measure", "Measure 须为"),
+    ("cs", "ulong Budget", "double Budget", "预算返回 ulong"),
+    ("cs", "Budget(int x", "Budget(ref int x", "不得写回形参"),
+    ("cs", "Budget(int x", "Budget(long x", "输入类型"),
+])
+def test_csharp_rejects_invalid_resources(cs_resources, role, before, after, diagnostic):
+    replace(cs_resources[role], before, after)
+    assert diagnostic in run_map(cs_resources).stdout
+    assert not cs_resources["adapter"].with_suffix(".g.cs").exists()
 
 
 def test_csharp_rejects_overloads_and_missing_ports(files, csharp):

@@ -20,9 +20,9 @@ if [[ -f examples/CMakeLists.txt ]]; then
   )
 fi
 
-project=examples/tests/solver/reconstruct_path/ReconstructPathTests.csproj
-if [[ -f "$project" ]]; then
-  # ProjectReference builds the solver with the same configuration as its tests.
+for project in examples/tests/solver/reconstruct_path/ReconstructPathTests.csproj \
+               examples/tests/verifier/duplicate/DuplicateTests.csproj; do
+  [[ -f "$project" ]] || continue
   export DOTNET_CLI_HOME="$ROOT/.cache/dotnet"
   export NUGET_HTTP_CACHE_PATH="$ROOT/.cache/nuget"
   export DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
@@ -30,7 +30,7 @@ if [[ -f "$project" ]]; then
     export PATH="$ROOT/.dotnet:$PATH"
   fi
   dotnet build "$project" --configuration Release
-fi
+done
 git --version
 
 install_elan() {

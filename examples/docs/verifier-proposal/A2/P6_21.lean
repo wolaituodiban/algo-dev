@@ -1,21 +1,27 @@
-import Verifier.PrefixProofs
+import Mathlib.Data.List.Nodup
+import Verifier.Claims
 
 namespace Verifier.A2
 
 theorem p6_211 : claim6_211 := by
-  intro α _ path i
-  exact scan_exits path[i.val] i.val path (Nat.le_of_lt i.isLt)
+  constructor
+  · intro α _ order v
+    induction order with
+    | nil => simp [mark]
+    | cons x xs ih => simp [mark, ih]
+  · intro v
+    omega
 
 theorem p6_21 : claim6_21 := by
-  intro α _ path i
-  rcases p6_211 α path i with ⟨found, j, hj, hitAt, _, _⟩ | ⟨found, misses, _⟩
-  · have hj' := Nat.lt_trans hj i.isLt
-    have equal : path[j] = path[i.val] := by
-      simpa only [List.getElem?_eq_getElem hj', Option.some.injEq] using hitAt
-    exact ⟨fun _ => ⟨⟨j, hj'⟩, hj, equal⟩, fun _ => found⟩
-  · constructor
-    · simp [found]
-    · rintro ⟨j, hj, equal⟩
-      exact (misses j.val hj (by rw [List.getElem?_eq_getElem j.isLt, equal])).elim
+  intro α _ path order perm
+  rw [← perm.nodup_iff]
+  unfold hasDuplicate
+  clear perm path
+  induction order with
+  | nil => simp [mark]
+  | cons v vs ih =>
+    rw [List.nodup_cons]
+    simp only [mark, Bool.or_eq_true, ih, p6_211.1 α vs v]
+    tauto
 
 end Verifier.A2

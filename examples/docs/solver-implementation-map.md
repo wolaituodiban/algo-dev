@@ -7,7 +7,7 @@
 函数：`../solver/workfront_sweep.py::workfront_sweep`
 dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 预算函数：`../solver/workfront_sweep.py::workfront_sweep_budget`
-试金石对象：`../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::RESOURCE`
+资源适配：`../tests/solver/workfront_sweep/workfront_sweep_resources.py`
 
 | 方向 | 方案变量 | 形参 / dataclass属性名称 |
 |---|---|---|
@@ -21,15 +21,12 @@ dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 | 金1 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t1_competing_frontier` |
 | 金2 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t2_unreachable` |
 | 金3 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t3_shortest_path` |
-| 金4 | `../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::test_t4_minimum_memory` |
-| 金5 | `../tests/solver/workfront_sweep/test_workfront_sweep_budget.py::test_t5_maximum_memory` |
-| 金6 | `../tests/solver/workfront_sweep/test_workfront_sweep.py::test_t6_compute_counts` |
 
 ## A1 RelaxFrontier
 
 函数：`../solver/relax_frontier.cpp::sssp::relax_frontier`
 预算函数：`../solver/relax_frontier.cpp::sssp::relax_frontier_budget`
-试金石对象：`../tests/solver/relax_frontier/relax_frontier_tests.cpp::RESOURCE`
+资源适配：`../tests/solver/relax_frontier/relax_frontier_tests.cpp`
 
 | 方向 | 方案变量 | 代码变量 |
 |---|---|---|
@@ -44,9 +41,6 @@ dataclass：`../solver/workfront_sweep.py::WorkfrontSweepResult`
 | 试金石 | 单元测试 |
 |---|---|
 | 金7 | `../tests/solver/relax_frontier/relax_frontier_tests.cpp::test_t7_relax_frontier` |
-| 金8 | `../tests/solver/relax_frontier/relax_frontier_tests.cpp::test_t8_minimum_memory` |
-| 金9 | `../tests/solver/relax_frontier/relax_frontier_tests.cpp::test_t9_maximum_memory` |
-| 金10 | `../tests/solver/relax_frontier/relax_frontier_tests.cpp::test_t10_compute_counts` |
 
 ## A2 ReconstructPathImpl
 

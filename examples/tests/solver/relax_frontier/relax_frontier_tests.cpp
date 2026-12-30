@@ -96,23 +96,8 @@ struct FrontierCase {
     }
 };
 
-const resource::ResourceTouchstone<FrontierCase> RESOURCE{
-    sssp::relax_frontier, sssp::relax_frontier_budget, 58, 77594653, "CUDA错误2", {3, 0, 0}};
-
-void test_t8_minimum_memory() {
-    RESOURCE.assert_minimum_budget();
-    RESOURCE.assert_minimum();
-}
-
-void test_t9_maximum_memory() {
-    RESOURCE.assert_maximum_budget();
-    RESOURCE.assert_upper();
-    RESOURCE.assert_lower();
-}
-
-void test_t10_compute_counts() {
-    RESOURCE.assert_compute();
-}
+using ResourceTouchstone = resource::ResourceTouchstone<FrontierCase>;
+#include "relax_frontier_tests.resources.inc"
 
 void test_host_edges() {
     auto in = gold7_input();

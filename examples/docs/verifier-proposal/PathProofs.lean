@@ -4,18 +4,6 @@ namespace Verifier.A1
 
 open ShortestPath
 
-@[simp] theorem checkRepeat_length {α : Type} [DecidableEq α]
-    (path : List α) (i : Fin path.length) (state : State) :
-    (checkRepeat path i state).length = state.length := by
-  unfold checkRepeat
-  split <;> rfl
-
-@[simp] theorem checkRepeat_connected {α : Type} [DecidableEq α]
-    (path : List α) (i : Fin path.length) (state : State) :
-    (checkRepeat path i state).connected = state.connected := by
-  unfold checkRepeat
-  split <;> rfl
-
 theorem lastIndex_complete {α : Type} (path : List α) (nonempty : path ≠ []) :
     (lastIndex path nonempty).val + 1 = path.length := by
   have := List.length_pos_iff.mpr nonempty
@@ -55,7 +43,7 @@ theorem scanEdges_length (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E 
   induction n with
   | zero => cases path <;> simp [scanEdges, L] at *
   | succ n ih =>
-    simp only [scanEdges, scanEdge, checkRepeat_length]
+    simp only [scanEdges, scanEdge]
     rw [ih (by omega), length_take_step D path n h]
 
 private theorem adjacent_append_singleton (D : Given) (path : List D.V) (a : D.V) (h : path ≠ []) :
@@ -84,7 +72,7 @@ theorem scanEdges_connected (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D
     | nil => simp at h
     | cons v vs => simp [scanEdges, Adjacent]
   | succ n ih =>
-    simp only [scanEdges, scanEdge, checkRepeat_connected, Bool.and_eq_true, decide_eq_true_eq]
+    simp only [scanEdges, scanEdge, Bool.and_eq_true, decide_eq_true_eq]
     rw [ih (by omega), adjacent_take_step D path n h, and_assoc]
 
 end Verifier.A1

@@ -1,17 +1,14 @@
+from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from typeguard import typechecked
 
 from examples.common.graph_io import EdgeWeights, WeightedGraph, require_vertex
+from .duplicate import duplicate_budget, has_duplicate
 
 
 CandidatePath = Sequence[int]
-
-
-@dataclass(frozen=True)
-class HasDuplicatePrefixResult:
-    duplicate: bool
 
 
 @dataclass(frozen=True)
@@ -30,19 +27,6 @@ class EvaluatePathResult:
 
 
 @typechecked
-def has_duplicate_prefix(
-    path: CandidatePath,
-    index: int,
-) -> HasDuplicatePrefixResult:
-    """A2 HasDuplicatePrefix。index 为整数顶点序列 path 的有效下标，按序查询严格前缀，首次匹配即返回真。"""
-    vertex = path[index]
-    for previous in range(index):
-        if path[previous] == vertex:
-            return HasDuplicatePrefixResult(duplicate=True)
-    return HasDuplicatePrefixResult(duplicate=False)
-
-
-@typechecked
 def scan_path(
     graph: WeightedGraph,
     weights: EdgeWeights,
@@ -57,15 +41,16 @@ def scan_path(
     require_vertex(path[0], graph.adjacency)
     length = 0
     c2_satisfied = path[0] == graph.source and path[-1] == graph.target
-    duplicate = False
+    codes = {v: i for i, v in enumerate(graph.adjacency)}
+    encoded = array("i", [codes[path[0]]])
     last_index = len(path) - 1
     for index in range(last_index):
         start, end = path[index], path[index + 1]
         require_vertex(end, graph.adjacency)
         length += weights[start, end]
         c2_satisfied = c2_satisfied and end in graph.adjacency[start]
-        duplicate = duplicate or has_duplicate_prefix(path, index).duplicate
-    duplicate = duplicate or has_duplicate_prefix(path, last_index).duplicate
+        encoded.append(codes[end])
+    duplicate = has_duplicate(encoded, len(codes))
     return ScanPathResult(length=length, c2_satisfied=c2_satisfied, duplicate=duplicate)
 
 
@@ -95,3 +80,13 @@ def evaluate_path(
         c2_satisfied=scan.c2_satisfied,
         no_candidate=no_candidate,
     )
+
+
+def scan_path_budget(graph: WeightedGraph, weights: EdgeWeights, path: CandidatePath) -> int:
+    """§6.15。非空路径的显存峰值由 A2 的路径长度和顶点数确定，单位字节。"""
+    return duplicate_budget(len(path), len(graph.adjacency))
+
+
+def evaluate_path_budget(graph: WeightedGraph, weights: EdgeWeights, path: CandidatePath) -> int:
+    """§6.05。空路径不调用 A1，其余输入按 A1 计算峰值字节数。"""
+    return scan_path_budget(graph, weights, path) if path else 0

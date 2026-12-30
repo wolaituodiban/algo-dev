@@ -14,8 +14,11 @@ theorem p6_112 : claim6_112 := by
   exact scanEdges_connected D X.P (endpoints D X.P)
 
 theorem p6_113 : claim6_113 := by
-  intro D _ _ X
-  exact scanEdges_repeated D X.P (endpoints D X.P)
+  intro D _ _ X h
+  have injective : Function.Injective (code D) :=
+    fun v _ eq => (List.idxOf_inj (D.vertices.property.2 v)).mp eq
+  rw [c1_iff_nodup, ← List.nodup_map_iff injective]
+  exact A2.p6_21 Nat _ _ (List.Perm.refl _)
 
 theorem p6_11 : claim6_11 := by
   intro D _ _ X h
@@ -24,10 +27,7 @@ theorem p6_11 : claim6_11 := by
   have lengthEq := p6_111 D X i.val i.isLt
   have connected := p6_112 D X i.val i.isLt
   rw [full, List.take_length] at lengthEq connected
-  simp only [scanPath, checkRepeat_length, checkRepeat_connected, checkRepeat_iff]
-  refine ⟨lengthEq, ?_, ?_⟩
-  · simpa only [endpoints, Bool.and_eq_true, decide_eq_true_eq, C2, and_assoc] using connected
-  · rw [p6_113 D X i.val i.isLt, ← duplicateBefore_succ X.P i, full,
-      c1_iff_nodup, nodup_iff_no_duplicate, not_not]
+  refine ⟨lengthEq, ?_, p6_113 D X h⟩
+  simpa only [scanPath, endpoints, Bool.and_eq_true, decide_eq_true_eq, C2, and_assoc] using connected
 
 end Verifier.A1

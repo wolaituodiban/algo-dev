@@ -91,13 +91,16 @@ S5 另核对验证器的输入格式、调用方式和退出码，保证求解�
 文首写 `方案：相对路径`。方案第 5 章每个 A 框单列一节（如 `## A0 EvaluatePath`）。
 所有路径相对于映射文档。全文仅含规定的标题、位置登记、映射表及空行。
 
-1. **位置登记**　写 `函数：相对源码路径::限定函数名`。有显存资源峰值试金石时，在变量表前登记
-   `预算函数：相对源码路径::限定函数名` 和 `试金石对象：相对路径::对象名`。
+1. **位置登记**　写 `函数：相对源码路径::限定函数名`。有显存资源峰值试金石时，在变量表前依次登记
+   `预算函数：相对源码路径::限定函数名` 和 `资源适配：相对源码路径`。三个位置使用同一语言。
 2. **变量表**　表头为 `方向 | 方案变量 | 代码变量`（Python 见 §7）。方案变量照录“变量”列。
    输入填形参或其字段，如 `config.width`。输出填返回位置或写回的形参。
-3. **测试表**　变量表下空一行，紧接 `试金石 | 单元测试` 表。左列照录方案 §6 同一子过程的 `金n`，
+3. **测试表**　变量表下空一行，紧接 `试金石 | 单元测试` 表。左列只填方案 §6 同一子过程的普通 `金n`，
    每金右列只登记一个入口 `相对测试文件路径::测试函数名`，类方法写 `相对测试文件路径::类名::测试方法名`。
-   三项资源试金石各用一个独立的无参测试。无试金石时可省略测试表。
+   无普通试金石时可省略测试表。
+4. **资源测试**　检查器从方案读取三金编号、字节数、错误白名单与计算量期望。校验通过时，在适配文件旁
+   生成或覆盖专用文件，每金一个无参测试。只维护适配代码和测试框架的接入，生成文件随项目交付。
+   项目按方案构造两档输入，独立复算计算量，接入采样及错误报告。文件名和适配接口见 §7。
 
 示例见[验证器映射](../examples/docs/verifier-implementation-map.md)
 和[混合语言求解器映射](../examples/docs/solver-implementation-map.md)。
@@ -142,7 +145,9 @@ S5 另核对验证器的输入格式、调用方式和退出码，保证求解�
 - 测试只用 `python -m pytest <测试路径>`。测试目录镜像源码目录，每个 `.py` 文件对应一个同名目录，
   每个函数或类在其中对应一个 `test_<函数或类名>.py`。
 - 逐字复制 [Python 封装](../resource_touchstone/python/resource_touchstone.py)，将原生库安装到该文件所在目录的 `native/`。
-  试金石对象见 §6 求解器映射的 A0。
+  适配模块导入 ResourceTouchstone、被测函数与预算函数，提供无参的 minimum_inputs、maximum_inputs 和 compute_counts。
+  前两者返回实参元组或关键字字典，后者返回计数三元组。生成 `test_<适配文件主名>_generated.py`。
+  见 [A0 适配](../examples/tests/solver/workfront_sweep/workfront_sweep_resources.py)。
 - 显存不足的错误白名单（§8）可列 `torch.OutOfMemoryError`。仅有 `RuntimeError` 不足以判定。
   Warp 分配异常须有 CUDA 错误 2 的证据。
 
@@ -158,7 +163,11 @@ S5 另核对验证器的输入格式、调用方式和退出码，保证求解�
 - 单元测试按被测类型组织为 `<类型名>Tests.cs`，登记其中的测试方法，见
   [xUnit 范例](../examples/tests/solver/reconstruct_path/ReconstructPathTests.cs)。
   按 xUnit、NUnit 或 MSTest 的测试特性静态识别入口，排除初始化和清理方法。
-- [C# 封装](../resource_touchstone/csharp/ResourceTouchstone.cs)的独立调用见[资源测试](../tests/resource_touchstone/csharp/ResourceTouchstoneTests.cs)。
+- 生成的 xUnit v3 资源测试位于 `<适配文件主名>.g.cs`。引用 [C# 封装](../resource_touchstone/csharp/ResourceTouchstone.cs)。
+  被测与预算方法为静态方法，预算返回 ulong。适配类与文件同名，静态 Command 返回子进程命令，
+  MinimumBudget、MaximumBudget 分别调用传入的预算方法，Recount 返回计数三元组。
+  进程入口将阶段交给生成的 `<适配类名>Fixture.Worker`，由 Measure 接收阶段和被测方法。
+  见 [A2 适配](../examples/tests/verifier/duplicate/DuplicateResources.cs)。
 
 ##### C++（含 CUDA C++）
 
@@ -166,7 +175,8 @@ S5 另核对验证器的输入格式、调用方式和退出码，保证求解�
   引用形参的读写方向依方案确定。
 - 样例用 [CTest](../examples/CMakeLists.txt) 登记无参 `void` 函数。
   资源测试引用本节的两个公共头文件或其逐字节副本，沿用帮助类的断言实现。
-  试金石对象和子进程入口见 [A1 原生测试](../examples/tests/solver/relax_frontier/relax_frontier_tests.cpp)。
+  在适配源文件中将模板实例类型命名为 ResourceTouchstone，包含 `<适配文件主名>.resources.inc`。
+  测试调度与生成对象 RESOURCE 的子进程入口见 [A1 原生测试](../examples/tests/solver/relax_frontier/relax_frontier_tests.cpp)。
 
 ### 验收
 
@@ -175,7 +185,7 @@ S5 另核对验证器的输入格式、调用方式和退出码，保证求解�
 **接口**　在项目根目录运行 `python <技能目录>/scripts/check_interface.py <接口.md> [其他接口.md ...]`。
 检查器只运行实际 CLI 的 `--help`。参数集合和必填性须与文档一致，无法确定时不通过。
 
-**映射**　在技能目录运行 `uv run --frozen python scripts/check_implementation_map.py <映射.md>`，确认输出“校验通过”。
+**映射**　构建测试前，在技能目录运行 `uv run --frozen python scripts/check_implementation_map.py <映射.md>`，确认输出“校验通过”。
 
 **预算函数**
 
@@ -190,7 +200,7 @@ S5 另核对验证器的输入格式、调用方式和退出码，保证求解�
 
 1. **不变式 → 断言**　将方案正确性节的每条不变式转为调试模式下的运行期断言或独立校验函数，至少在关键循环处生效。
 2. **试金石 → 测试**　沿用方案 §6 的用例号和期望，逐项断言返回值、结果字段及写回值。
-   读初值并写回时，用能区分写回前后的输入。对照测试表核实每例均已执行且通过。
+   读初值并写回时，用能区分写回前后的输入。对照测试表和自动生成的入口核实每例均已执行且通过。
    S3 按[方案规范 §6.1](stage-proposal.md#61-五项证明义务一对五硬门)
    验收，记录每例对应的错误写法、测试名与状态。
    S3/S5 逐分支核对方案规定的误差控制措施。用解析真值或精度足够的独立参考值核验近似计算，
@@ -288,7 +298,10 @@ CUDA 变量。子进程不得自行选择、修改或放宽限额。
 
 ## 样例导航
 
-Python 的 [A0](../examples/solver/workfront_sweep.py) 每轮调用 C++ 的 [A1](../examples/solver/relax_frontier.cpp)。
+验证器对每条非空路径调用一次 [C# 查重](../examples/verifier/HasDuplicate.cs)。
+[CUDA 内核](../examples/verifier/has_duplicate_cuda.cu)与 Python 调用方在同一进程执行。
+
+求解器中，Python 的 [A0](../examples/solver/workfront_sweep.py) 每轮调用 C++ 的 [A1](../examples/solver/relax_frontier.cpp)。
 设备可用且能保证无损计算时，A1 用 [CUDA 内核](../examples/solver/relax_frontier_cuda.cu)松弛并压实前沿。
 终点可达时，A0 调用 C# 的 [A2](../examples/solver/ReconstructPath.cs) 回溯路径。
 
@@ -299,7 +312,8 @@ Python 的 [A0](../examples/solver/workfront_sweep.py) 每轮调用 C++ 的 [A1]
 |---|---|---|---|
 | Python 与互操作 | [uv](../pyproject.toml) | 技能根目录 | `uv run --frozen python -m pytest examples/tests` |
 | C++17 与 CUDA | [CMake 预设](../examples/CMakePresets.json) | `examples/` | `ctest --preset release` |
-| C# | [MSBuild 与 NuGet](../examples/tests/solver/reconstruct_path/ReconstructPathTests.csproj) | 技能根目录 | `dotnet tmp/dotnet/bin/ReconstructPathTests/release/ReconstructPathTests.dll` |
+| C# 验证器 | [xUnit](../examples/tests/verifier/duplicate/DuplicateTests.csproj) | 技能根目录 | `dotnet tmp/dotnet/bin/DuplicateTests/release/DuplicateTests.dll` |
+| C# 求解器 | [MSBuild 与 NuGet](../examples/tests/solver/reconstruct_path/ReconstructPathTests.csproj) | 技能根目录 | `dotnet tmp/dotnet/bin/ReconstructPathTests/release/ReconstructPathTests.dll` |
 
 CMake 检出 CUDA 编译器便构建设备实现。显存实测用 CUPTI 跟踪直接分配，环境见 §8。
 Linux 部署时将 `resource_probe` 与动态库放在同一目录。

@@ -6,34 +6,6 @@ namespace Verifier.A1
 
 open ShortestPath
 
-theorem checkRepeat_iff {α : Type} [DecidableEq α] (path : List α) (i : Fin path.length) (state : State) :
-    (checkRepeat path i state).repeated = true ↔ state.repeated = true ∨ A2.DuplicateAt path i := by
-  by_cases marked : state.repeated = true
-  · simp [checkRepeat, marked]
-  · simpa [checkRepeat, marked] using A2.p6_21 α path i
-
-theorem duplicateBefore_succ {α : Type} (path : List α) (i : Fin path.length) :
-    DuplicateBefore path (i.val + 1) ↔ DuplicateBefore path i.val ∨ A2.DuplicateAt path i := by
-  constructor
-  · rintro ⟨j, hj, duplicate⟩
-    by_cases lt : j.val < i.val
-    · exact Or.inl ⟨j, lt, duplicate⟩
-    · have same : j = i := Fin.ext (by omega)
-      exact Or.inr (same ▸ duplicate)
-  · rintro (⟨j, hj, duplicate⟩ | duplicate)
-    · exact ⟨j, by omega, duplicate⟩
-    · exact ⟨i, by omega, duplicate⟩
-
-theorem scanEdges_repeated (D : Given) [DecidableEq D.V] [∀ u v, Decidable (D.E u v)]
-    (path : List D.V) (ends : Bool) (n : Nat) (h : n < path.length) :
-    (scanEdges D path ends n h).repeated = true ↔ DuplicateBefore path n := by
-  induction n with
-  | zero => simp [scanEdges, DuplicateBefore]
-  | succ n ih =>
-    simp only [scanEdges, scanEdge, checkRepeat_iff]
-    rw [ih (by omega)]
-    exact (duplicateBefore_succ path ⟨n, by omega⟩).symm
-
 theorem c1_iff_nodup (D : Given) (X : Decision D) : C1 X ↔ X.P.Nodup :=
   ⟨And.left, fun nodup => ⟨nodup, fun v _ => D.vertices.2.2 v⟩⟩
 

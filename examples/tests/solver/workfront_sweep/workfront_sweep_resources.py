@@ -31,7 +31,7 @@ def minimum_inputs():
 
 
 @cuda_direct_allocations(sample=workspace_sample)
-def target_inputs():
+def maximum_inputs():
     # 金5：按行偏移、列号、权重打包。第二轮全部叶子活跃。
     leaves = 1 << 21
     rows = chain((0,), repeat(leaves, leaves + 1))
@@ -63,23 +63,3 @@ def compute_counts():
         frontier = following
         rounds += 1
     return additions, 0, 1 + rounds
-
-
-RESOURCE = ResourceTouchstone(
-    entry=workfront_sweep,
-    budget=workfront_sweep_budget,
-    minimum=(minimum_inputs, 58),
-    maximum=(target_inputs, 77594653, ("CUDA错误2",)),
-    compute=(compute_counts, (3, 0, 4)),
-)
-
-
-def test_t4_minimum_memory():
-    RESOURCE.assert_minimum_budget()
-    RESOURCE.assert_minimum()
-
-
-def test_t5_maximum_memory():
-    RESOURCE.assert_maximum_budget()
-    RESOURCE.assert_upper()
-    RESOURCE.assert_lower()

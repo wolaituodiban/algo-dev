@@ -14,6 +14,9 @@ if(CMAKE_CUDA_COMPILER)
     set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
+    add_library(duplicate_cuda SHARED verifier/has_duplicate_cuda.cu)
+    set_target_properties(duplicate_cuda PROPERTIES PREFIX "" CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON
+                          BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
 endif()
 
 add_library(frontier STATIC solver/relax_frontier.cpp)

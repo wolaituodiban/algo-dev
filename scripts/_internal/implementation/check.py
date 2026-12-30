@@ -19,7 +19,7 @@ from .csharp import inventory as csharp
 from .model import DIRECTIONS, Position, SourceInterface
 from .native import inventory as native
 from .python import inventory as python
-from .python import resource
+from . import generate
 
 
 ALGORITHM_NUMBER = r"\d+(?:\.\d+)*"
@@ -287,7 +287,7 @@ class Binding:
     variables: list[VariableBinding] = field(default_factory=list)
     tests: list[TestEntry] = field(default_factory=list)
     budget: tuple[Path, str] | None = None
-    resource_object: tuple[Path, str] | None = None
+    adapter: Path | None = None
     problems: list[str] = field(default_factory=list)
 
 
@@ -373,16 +373,14 @@ def read_binding(binding: Binding, path: Path, lines: list[str], first_line: int
     for line_number, line in enumerate(lines, start=first_line):
         if not line.strip():
             continue
-        resource = re.match(r"^\s*试金石对象[:：](.*)$", line)
+        resource = re.match(r"^\s*资源适配[:：](.*)$", line)
         if resource:
-            context = f"{algorithm} 试金石对象"
-            if not target_found or header_found or binding.resource_object:
-                binding.problems.append(f"{context} 须在函数之后、变量表之前唯一登记")
+            context = f"{algorithm} 第 {line_number} 行 资源适配"
+            if not budget_line or header_found or binding.adapter:
+                binding.problems.append(f"{context} 须在预算函数之后、变量表之前唯一登记")
             try:
-                binding.resource_object = function_location(path.parent, resource[1], context)
-                if not binding.resource_object[1].isidentifier():
-                    binding.problems.append(f"{context} 须为模块级构造对象")
-            except ValueError as error:
+                binding.adapter = resolve_path(path.parent, unquote(resource[1].strip()), context)
+            except (OSError, RuntimeError, ValueError) as error:
                 binding.problems.append(str(error))
             continue
         budget = re.match(r"^\s*预算函数[:：](.*)$", line)
@@ -738,51 +736,42 @@ def interface_errors(
     return errors
 
 
-def check_resource_object(binding, memory, budget, sources):
-    if not binding.resource_object:
-        raise ValueError("缺少试金石对象构造位置")
-    path, name = binding.resource_object
-    tree = load_source(path, sources)
-    if isinstance(tree, cpp.TranslationUnit):
-        targets = []
-        for key, location in (("entry", (binding.source, binding.function)), ("budget", budget)):
-            if not location or not location[0]:
-                raise ValueError(f"{key} 缺少源码入口")
-            target = load_source(location[0], sources)
-            if not isinstance(target, cpp.TranslationUnit):
-                raise ValueError(f"{key} 与登记的源码入口不符")
-            targets.append(target.function(location[1]))
-        return tree.resource(name, targets, memory)
-    if not isinstance(tree, ast.Module):
-        raise ValueError("试金石对象须在 Python 或 C++ 模块中构造")
-    return resource.check_resource_object(path, tree, name, (binding.source, binding.function), budget, memory)
-
-
 def test_mapping_errors(
     binding: Binding, spec: AlgorithmSpec, sources: dict[Path, ParsedSource],
-    owners: dict[tuple[Path, str], str], budget,
+    owners: dict[tuple[Path, str], str], generated: dict[Path, str],
 ) -> list[str]:
     errors = []
-    registered = None
-    methods = {}
+    resources = set()
     if memory := spec.memory:
-        methods = {memory.minimum: ("assert_minimum_budget", "assert_minimum"),
-                   memory.maximum: ("assert_maximum_budget", "assert_upper", "assert_lower"),
-                   memory.compute: ("assert_compute",)}
-        try:
-            registered = check_resource_object(binding, memory, budget, sources)
-        except (OSError, ValueError, TypeError, SyntaxError) as error:
-            errors.append(f"{binding.algorithm} 试金石对象：{error}")
-    elif binding.resource_object:
-        errors.append(f"{binding.algorithm} 无资源试金石却登记了试金石对象")
+        resources = {memory.minimum, memory.maximum, memory.compute}
+        if not binding.adapter:
+            errors.append(f"{binding.algorithm} 缺少资源适配")
+        elif binding.budget and binding.source and binding.source in sources and binding.budget[0] in sources:
+            try:
+                output, content, entries = generate.render(binding, memory, sources)
+                if output in generated:
+                    raise ValueError(f"多个算法共用生成文件 {output}")
+                generated[output] = content
+                for stone, location in entries.items():
+                    if owners.setdefault(location, stone) != stone:
+                        raise ValueError(f"{stone} 生成入口已登记给其他试金石")
+            except (OSError, SyntaxError, ValueError, TypeError, RecursionError) as error:
+                errors.append(f"{binding.algorithm} 资源适配：{error}")
+    elif binding.adapter:
+        errors.append(f"{binding.algorithm} 无资源试金石却登记了资源适配")
     counts = Counter(entry.stone for entry in binding.tests)
     for stone in spec.touchstones:
-        if not counts[stone]:
+        if stone in resources:
+            if counts[stone]:
+                errors.append(f"{binding.algorithm} {stone} 资源测试自动生成，不得手写登记")
+        elif not counts[stone]:
             errors.append(f"{binding.algorithm} {stone} 缺少单元测试映射")
         elif counts[stone] > 1:
             errors.append(f"{binding.algorithm} {stone} 应对应一个测试入口，登记了 {counts[stone]} 个")
     for entry in binding.tests:
         stone, path, function = entry.stone, entry.path, entry.function
+        if stone in resources:
+            continue
         context = f"{binding.algorithm} {stone} → {path}::{function}"
         if stone not in spec.touchstones:
             errors.append(f"{context}：该子过程的方案中无此试金石")
@@ -793,12 +782,8 @@ def test_mapping_errors(
             source = load_source(path, sources)
             if isinstance(source, ast.Module):
                 python.check_entry(path, source, function, "测试入口")
-                if stone in methods and registered:
-                    resource.check_resource_test(path, source, function, methods[stone], registered)
             elif isinstance(source, cpp.TranslationUnit):
-                source.check_test(function, methods.get(stone), registered)
-            elif stone in methods:
-                raise ValueError("资源试金石须登记 pytest 函数")
+                source.check_test(function, None, None)
             elif path.suffix.lower() == ".cs":
                 tested_type = ""
                 if binding.source and binding.source.suffix.lower() == ".cs" and "." in binding.function:
@@ -839,6 +824,7 @@ def check_map(path: Path) -> list[str]:
     bindings.sort(key=lambda binding: order.get(binding.algorithm, len(order)))
     owners = {}
     test_owners = {}
+    generated = {}
     sources = {}
     algorithm_targets = {(b.source, b.function) for b in bindings if b.source}
     test_targets = {(entry.path, entry.function) for b in bindings for entry in b.tests}
@@ -867,7 +853,6 @@ def check_map(path: Path) -> list[str]:
         resolve_rows(binding, interface)
         spec = expected.get(algorithm, AlgorithmSpec([]))
         errors.extend(interface_errors(binding, spec.variables, interface))
-        errors.extend(test_mapping_errors(binding, spec, sources, test_owners, binding.budget))
         if binding.budget:
             if binding.budget in algorithm_targets or binding.budget in test_targets:
                 errors.append(f"{algorithm} 预算函数须独立于 A 过程及测试入口")
@@ -875,6 +860,16 @@ def check_map(path: Path) -> list[str]:
             if previous != algorithm:
                 errors.append(f"{algorithm} 与 {previous} 登记了同一预算函数")
         errors.extend(budget_errors(binding, spec, interface, selectors["输入"], sources))
+        errors.extend(test_mapping_errors(binding, spec, sources, test_owners, generated))
+    inputs = {p for p, _ in algorithm_targets | test_targets | set(budget_owners)}
+    inputs.update((path.resolve(), proposal))
+    inputs.update(b.result_class[0] for b in bindings if b.result_class)
+    inputs.update(b.adapter for b in bindings if b.adapter)
+    for output in generated:
+        if output.is_symlink() or output in inputs or (output.exists() and not output.is_file()):
+            errors.append(f"生成文件与输入或符号链接冲突：{output}")
+    if not errors:
+        generate.publish(generated)
     return errors
 
 

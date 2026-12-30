@@ -61,6 +61,7 @@ static object Describe(MethodDeclarationSyntax method)
     var parameters = method.ParameterList.Parameters.Select(p => new
     {
         name = p.Identifier.ValueText,
+        type = p.Type?.ToString(),
         input = !p.Modifiers.Any(SyntaxKind.OutKeyword),
         output = p.Modifiers.Any(SyntaxKind.OutKeyword) ||
             p.Modifiers.Any(SyntaxKind.RefKeyword) && !p.Modifiers.Any(SyntaxKind.ReadOnlyKeyword),
@@ -85,6 +86,7 @@ static object Describe(MethodDeclarationSyntax method)
         isInternal = method.Modifiers.Any(SyntaxKind.InternalKeyword)
             && !method.Modifiers.Any(SyntaxKind.ProtectedKeyword),
         isStatic = method.Modifiers.Any(SyntaxKind.StaticKeyword),
+        returnType = method.ReturnType.ToString(),
         line = position.Line + 1,
         column = position.Character + 1,
         parameters,

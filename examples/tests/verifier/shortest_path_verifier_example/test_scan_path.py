@@ -11,20 +11,20 @@ from examples.verifier.shortest_path_verifier_example import ScanPathResult, sca
 from . import line_graph
 
 
-def test_t5_single_vertex_wrong_target():
+def test_t8_single_vertex_wrong_target():
     graph, weights = line_graph()
     result = scan_path(graph, weights, (0,))
     assert type(result) is ScanPathResult
     assert result == ScanPathResult(0, False, False)
 
 
-def test_t6_non_edge_weight():
+def test_t9_non_edge_weight():
     graph, weights = line_graph()
     weights[0, 2] = -2
     assert scan_path(graph, weights, (0, 2)) == ScanPathResult(-2, False, False)
 
 
-def test_t7_repeated_last_vertex():
+def test_t10_repeated_last_vertex():
     graph, weights = line_graph()
     graph = WeightedGraph({**graph.adjacency, 1: {0, 2}}, source=0, target=0)
     weights[1, 0] = 1
@@ -56,9 +56,15 @@ def test_scan_prefix_invariants():
         assert result.duplicate == (len(set(prefix)) < size)
 
 
-def test_duplicate_stops_prefix_queries_only():
+def test_duplicate_checks_entire_path_once():
     graph, weights = line_graph()
     path = (0, 1, 1, 1, 2)
-    with patch.object(verifier, "has_duplicate_prefix", wraps=verifier.has_duplicate_prefix) as query:
+    with patch.object(verifier, "has_duplicate", wraps=verifier.has_duplicate) as query:
         assert scan_path(graph, weights, path) == ScanPathResult(5, False, True)
-    assert [call.args[1] for call in query.call_args_list] == [0, 1, 2]
+    query.assert_called_once()
+    assert tuple(query.call_args.args[0]) == path
+
+
+def test_arbitrary_vertex_ids_have_distinct_dense_codes():
+    graph = WeightedGraph({-1: {1 << 48}, 1 << 48: set()}, -1, 1 << 48)
+    assert scan_path(graph, {(-1, 1 << 48): 2}, (-1, 1 << 48)) == ScanPathResult(2, True, False)
